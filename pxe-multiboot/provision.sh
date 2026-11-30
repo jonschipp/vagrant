@@ -34,8 +34,15 @@ apt-get install -qy dnsmasq nginx-light curl ca-certificates
 log "fetching Debian $SUITE netboot + firmware bundle"
 mkdir -p "$TFTP" "$WWW"
 cache=/var/cache/pxe; mkdir -p $cache
+curl -fsSL -o $cache/netboot.SHA256SUMS  "${NETBOOT_URL%/netboot/netboot.tar.gz}/SHA256SUMS"
+curl -fsSL -o $cache/firmware.SHA256SUMS "${FIRMWARE_URL%/firmware.cpio.gz}/SHA256SUMS"
 [ -s $cache/netboot.tar.gz ]  || curl -fsSL -o $cache/netboot.tar.gz  "$NETBOOT_URL"
 [ -s $cache/firmware.cpio.gz ] || curl -fsSL -o $cache/firmware.cpio.gz "$FIRMWARE_URL"
+# Verify (cached files too) against the checksums published on the Debian mirrors
+want=$(grep -E ' \./netboot/netboot\.tar\.gz$' $cache/netboot.SHA256SUMS | awk '{print $1}')
+[ -n "$want" ] && echo "$want  $cache/netboot.tar.gz" | sha256sum -c - || { rm -f $cache/netboot.tar.gz; echo "netboot.tar.gz checksum failed" >&2; exit 1; }
+want=$(grep -E ' firmware\.cpio\.gz$' $cache/firmware.SHA256SUMS | awk '{print $1}')
+[ -n "$want" ] && echo "$want  $cache/firmware.cpio.gz" | sha256sum -c - || { rm -f $cache/firmware.cpio.gz; echo "firmware.cpio.gz checksum failed" >&2; exit 1; }
 tar -xzf $cache/netboot.tar.gz -C "$TFTP"
 install -m 644 $cache/firmware.cpio.gz "$TFTP/debian-installer/amd64/firmware.cpio.gz"
 
@@ -100,7 +107,7 @@ EOF
 fi
 
 cat > /etc/nginx/sites-available/pxe <<EOF
-server { listen 80 default_server; root $WWW; autoindex off; }
+server { listen $PXE_IP:80 default_server; root $WWW; autoindex off; }
 EOF
 ln -sf /etc/nginx/sites-available/pxe /etc/nginx/sites-enabled/pxe
 rm -f /etc/nginx/sites-enabled/default
@@ -134,6 +141,6 @@ dnsmasq --test
 if [ "$SKIP_NETWORK_SERVICES" != 1 ]; then
   systemctl enable --now dnsmasq nginx
   systemctl restart dnsmasq nginx
-  curl -fsS -o /dev/null "http://127.0.0.1/preseed.cfg"
+  curl -fsS -o /dev/null "http://$PXE_IP/preseed.cfg"
 fi
 log "ready: PXE boot a UEFI machine on this LAN. Preseed: http://$PXE_IP/preseed.cfg"
