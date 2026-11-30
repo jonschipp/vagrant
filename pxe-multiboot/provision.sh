@@ -1,183 +1,139 @@
 #!/bin/bash
+# Provision a PXE server (dnsmasq TFTP + proxyDHCP, nginx) that installs a
+# headless Debian 13 (trixie) on UEFI clients, unattended.
+set -euo pipefail
 
-## Variables
-HOME=/root
-VAGRANT=/home/vagrant
-PACKAGES="cowsay apache2 tftpd-hpa inetutils-inetd isc-dhcp-server syslinux nfs-kernel-server"
-KS=/var/www/html/ubuntu/install/ks.cfg
-NIC=eth1 # Vagrantfile: :adapter => 2
-IP=$(ifconfig $NIC | grep 'inet addr:' | cut -d: -f2 | awk '{print $1}')
-MASK=$(ifconfig $NIC | grep 'inet addr:' | cut -d: -f4 | awk '{ print $1 }')
-BROADCAST=$(ifconfig $NIC | grep 'inet addr:' | cut -d: -f3 | awk '{ print $1 }')
-# I'm too lazy to do the math to get net and range, presuming /24
-NET=$(ifconfig $NIC | grep 'inet addr:' | cut -d: -f3 | awk '{ print $1 }' | cut -d . -f1-3)
-BEGIN_RANGE=2
-END_RANGE=254
-SYSLINUX=/usr/lib/syslinux/pxelinux.0
+: "${PXE_SSH_KEY:?}" "${PXE_ADMIN_USER:=admin}" "${PXE_DISK:=/dev/nvme0n1}"
+: "${PXE_HOSTNAME_PREFIX:=ci-runner}" "${PXE_DHCP_MODE:=proxy}"
+: "${PXE_WIFI_SSID:=}" "${PXE_WIFI_PSK:=}"
+SUITE=trixie
+MIRROR=https://deb.debian.org/debian
+TFTP=/srv/tftp
+WWW=/var/www/pxe
+PRESEED_TPL=${PRESEED_TPL:-/tmp/preseed.cfg.tpl}
+NETBOOT_URL=$MIRROR/dists/$SUITE/main/installer-amd64/current/images/netboot/netboot.tar.gz
+FIRMWARE_URL=https://cdimage.debian.org/cdimage/firmware/$SUITE/current/firmware.cpio.gz
+SKIP_NETWORK_SERVICES=${SKIP_NETWORK_SERVICES:-0}   # 1 = render configs only (tests)
 
-# Installation notification
-MAIL=$(which mail)
-COWSAY=/usr/games/cowsay
-IRCSAY=/usr/local/bin/ircsay
-IRC_CHAN="#replace_me"
-HOST=$(hostname -s)
-LOGFILE=/root/islet_install.log
-EMAIL=user@company.com
+log() { echo "==> $*"; }
 
-cd $HOME
+# The bridged NIC is the last non-loopback, non-NAT interface; allow override.
+if [ -z "${PXE_NIC:-}" ]; then
+  PXE_NIC=$(ip -o -4 addr show scope global | awk '$4 !~ /^10\.0\.2\./ {print $2}' | tail -n1)
+fi
+[ -n "$PXE_NIC" ] || { echo "no bridged NIC found; set PXE_NIC" >&2; exit 1; }
+PXE_IP=${PXE_IP:-$(ip -4 -o addr show "$PXE_NIC" | awk '{print $4}' | cut -d/ -f1 | head -n1)}
+[ -n "$PXE_IP" ] || { echo "no IPv4 on $PXE_NIC (bridge to a wired NIC with DHCP)" >&2; exit 1; }
+log "serving from $PXE_NIC / $PXE_IP (mode: $PXE_DHCP_MODE)"
 
-function die {
-  if [ -f ${COWSAY:-none} ]; then
-    $COWSAY -d "$*"
+log "installing packages"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -qy dnsmasq nginx-light curl ca-certificates
+
+log "fetching Debian $SUITE netboot + firmware bundle"
+mkdir -p "$TFTP" "$WWW"
+cache=/var/cache/pxe; mkdir -p $cache
+[ -s $cache/netboot.tar.gz ]  || curl -fsSL -o $cache/netboot.tar.gz  "$NETBOOT_URL"
+[ -s $cache/firmware.cpio.gz ] || curl -fsSL -o $cache/firmware.cpio.gz "$FIRMWARE_URL"
+tar -xzf $cache/netboot.tar.gz -C "$TFTP"
+install -m 644 $cache/firmware.cpio.gz "$TFTP/debian-installer/amd64/firmware.cpio.gz"
+
+# UEFI menu. $net_default_server is the TFTP server the client booted from,
+# so the server's IP never needs to be baked in.
+cat > "$TFTP/debian-installer/amd64/grub/grub.cfg" <<'EOF'
+set default=0
+set timeout=5
+menuentry 'Automated headless Debian 13 install (WIPES the target disk)' {
+    linux  /debian-installer/amd64/linux auto=true priority=critical url=http://${net_default_server}/preseed.cfg vga=788 --- quiet
+    initrd /debian-installer/amd64/initrd.gz /debian-installer/amd64/firmware.cpio.gz
+}
+menuentry 'Manual Debian 13 install' {
+    linux  /debian-installer/amd64/linux vga=788 --- quiet
+    initrd /debian-installer/amd64/initrd.gz /debian-installer/amd64/firmware.cpio.gz
+}
+EOF
+
+log "rendering preseed"
+esc() { printf '%s' "$1" | sed -e 's/[\/&|]/\\&/g'; }
+sed -e "s|@@ADMIN_USER@@|$(esc "$PXE_ADMIN_USER")|g" \
+    -e "s|@@DISK@@|$(esc "$PXE_DISK")|g" \
+    -e "s|@@HOSTNAME_PREFIX@@|$(esc "$PXE_HOSTNAME_PREFIX")|g" \
+    -e "s|@@SSH_KEY@@|$(esc "$PXE_SSH_KEY")|g" \
+    -e "s|@@PXE_IP@@|$PXE_IP|g" \
+    "$PRESEED_TPL" > "$WWW/preseed.cfg"
+chmod 644 "$WWW/preseed.cfg"
+
+# Optional Wi-Fi profile for the installed host (NetworkManager, any wlan).
+rm -f "$WWW/wifi.sh"
+if [ -n "$PXE_WIFI_SSID" ]; then
+  [ ${#PXE_WIFI_PSK} -ge 8 ] || { echo "PXE_WIFI_PSK must be 8+ chars" >&2; exit 1; }
+  case "$PXE_WIFI_SSID$PXE_WIFI_PSK" in *\'*|*\"*|*\\*|*$'\n'*) echo "quotes, backslashes and newlines are not supported in the Wi-Fi SSID/PSK" >&2; exit 1;; esac
+  cat > "$WWW/wifi.sh" <<EOF
+#!/bin/sh
+# usage: wifi.sh /target
+d="\$1/etc/NetworkManager/system-connections"
+mkdir -p "\$d"
+cat > "\$d/wifi.nmconnection" <<'NM'
+[connection]
+id=wifi
+type=wifi
+autoconnect=true
+
+[wifi]
+mode=infrastructure
+ssid=$PXE_WIFI_SSID
+
+[wifi-security]
+key-mgmt=wpa-psk
+psk=$PXE_WIFI_PSK
+
+[ipv4]
+method=auto
+
+[ipv6]
+method=auto
+NM
+chmod 600 "\$d/wifi.nmconnection"
+EOF
+  log "Wi-Fi profile for '$PXE_WIFI_SSID' will be served at http://$PXE_IP/wifi.sh (LAN-visible, see README)"
+fi
+
+cat > /etc/nginx/sites-available/pxe <<EOF
+server { listen 80 default_server; root $WWW; autoindex off; }
+EOF
+ln -sf /etc/nginx/sites-available/pxe /etc/nginx/sites-enabled/pxe
+rm -f /etc/nginx/sites-enabled/default
+
+log "configuring dnsmasq"
+{
+  echo "port=0"
+  echo "interface=$PXE_NIC"
+  echo "bind-interfaces"
+  echo "enable-tftp"
+  echo "tftp-root=$TFTP"
+  echo "log-dhcp"
+  if [ "$PXE_DHCP_MODE" = full ]; then
+    net=$(echo "$PXE_IP" | cut -d. -f1-3)
+    echo "dhcp-range=$net.100,$net.200,12h"
+    echo "dhcp-option=option:router,$PXE_IP"
+    echo "dhcp-match=set:efi64,option:client-arch,7"
+    echo "dhcp-match=set:efi64,option:client-arch,9"
+    echo "dhcp-boot=tag:efi64,debian-installer/amd64/bootnetx64.efi"
   else
-    echo "$*"
+    # proxyDHCP: the existing router keeps handing out addresses
+    echo "dhcp-range=$PXE_IP,proxy"
+    echo 'pxe-prompt="PXE: Debian 13",3'
+    echo 'pxe-service=x86-64_EFI,"Debian 13 headless (UEFI)",debian-installer/amd64/bootnetx64.efi'
+    echo 'pxe-service=BC_EFI,"Debian 13 headless (UEFI)",debian-installer/amd64/bootnetx64.efi'
   fi
-  if [ -f $IRCSAY ]; then
-    ( set +e; $IRCSAY "$IRC_CHAN" "$*" 2>/dev/null || true )
-  fi
-  [ $MAIL ] && echo "$*" | mail -s "[vagrant] PXE install information on $HOST" $EMAIL
-  exit 1
-}
+} > /etc/dnsmasq.d/pxe.conf
 
-function hi {
-  if [ -f ${COWSAY:-none} ]; then
-    $COWSAY "$*"
-  else
-    echo "$*"
-  fi
-  if [ -f $IRCSAY ]; then
-    ( set +e; $IRCSAY "$IRC_CHAN" "$*" 2>/dev/null || true )
-  fi
-  [ $MAIL ] && echo "$*" | mail -s "[vagrant] PXE install information on $HOST" $EMAIL
-  return 0
-}
+dnsmasq --test
 
-number_of_packages(){ package_count="$#"; }
-
-package_check(){
-  local packages=$@
-  local count=0
-  # Count number of items in packages variable
-  number_of_packages $packages
-
-  # Format items for egrep query
-  pkg_list=$(echo $packages | sed 's/ /|  /g')
-
-  # Count number of packages installed from list
-  count=$(dpkg -l | egrep "  $pkg_list" | wc -l)
-
-  if [ $count -ge $package_count ]
-  then
-    return 0
-  else
-    echo "Installing packages for function!"
-    apt-get install -qy $packages
-  fi
-}
-
-install_dependencies(){
-  hi "$1 $FUNCNAME"
-  apt-get update -qq
-  package_check $PACKAGES
-}
-
-configuration(){
-  hi "$1 $FUNCNAME"
-  grep -q "tftpboot" /etc/inetd.conf           || echo "tftp    dgram   udp    wait    root   \
-    /usr/sbin/in.tftpd /usr/sbin/in.tftpd -s /var/lib/tftpboot" >> /etc/inetd.conf
-  [ -d /var/www/html/ubuntu/install ]          || mkdir -p /var/www/html/ubuntu/install
-  [ -d /srv/install ]                          || mkdir -p /srv/install
-  [ -d /var/lib/tftpboot/pxelinux.cfg ]        || mkdir -p /var/lib/tftpboot/pxelinux.cfg
-  [ -e /var/lib/tftpboot/vesamenu.c32 ]        || cp /usr/lib/syslinux/vesamenu.c32 /var/lib/tftpboot/
-  [ -e $VAGRANT/new_iso ]                      && install -o root -g root -m 755 $VAGRANT/new_iso /usr/local/bin/new_iso
-  install -o root -g root -m 644 $VAGRANT/ks.cfg $KS
-  install -o root -g root -m 644 $VAGRANT/tftpd-hpa  /etc/default/tftpd-hpa
-  sed -i "s/replaceme/$IP/" $KS
-
-cat <<EOF > /etc/exports
-/srv/install                  *(ro,async,no_root_squash,no_subtree_check)
-EOF
-
-cat <<EOF > /etc/dhcp/dhcpd.conf
-ddns-update-style none;
-
-# option definitions common to all supported networks...
-option domain-name "example.org";
-option domain-name-servers 8.8.8.8;
-
-default-lease-time 600;
-max-lease-time 7200;
-allow bootp;
-allow booting;
-log-facility local7;
-
-subnet ${NET}.0 netmask $MASK {
-        range ${NET}.${BEGIN_RANGE} ${NET}.${END_RANGE};
-        filename "pxelinux.0";
-        option broadcast-address $BROADCAST;
-        option routers $IP;
-}
-EOF
-
-[ -e $SYSLINUX ] && cp $SYSLINUX /var/lib/tftpboot
-touch /var/lib/tftpboot/pxelinux.cfg/default
-
-cat <<EOF > /var/www/html/ubuntu/install/preseed.cfg
-d-i partman/confirm_write_new_label boolean true
-d-i partman/choose_partition select finish
-d-i partman/confirm boolean true
-d-i partman/confirm_nooverwrite boolean true
-d-i live-installer/net-image string
-d-i live-installer/net-image string http://$IP/ubuntu/install/filesystem.squashfs
-EOF
-
-# cat <<EOF > /var/lib/tftpboot/ubuntu-installer/$ARCH/boot-screens/syslinux.cfg
-# # D-I config version 2.0
-# default ubuntu-installer/$ARCH/boot-screens/vesamenu.c32
-# prompt 0
-# timeout 0
-# label Ubuntu-14.04.1-Server
-#         kernel ubuntu-installer/$ARCH/linux
-# 	append vga=normal initrd=ubuntu-installer/$ARCH/initrd.gz ks=http://$IP/ubuntu/install/ks.cfg url=http://$IP/ubuntu/install/preseed.cfg ramdisk_size=16432 root=/dev/rd/0 rw  --
-# EOF
-
-cat <<EOF > /var/lib/tftpboot/pxelinux.cfg/default
-DEFAULT vesamenu.c32
-TIMEOUT 600
-ONTIMEOUT BootLocal
-PROMPT 0
-MENU INCLUDE pxelinux.cfg/pxe.conf
-NOESCAPE 1
-LABEL BootLocal
-        localboot 0
-        TEXT HELP
-        Boot to local hard disk
-        ENDTEXT
-EOF
-
-cat <<EOF > /var/lib/tftpboot/pxelinux.cfg/pxe.conf
-MENU TITLE  PXE Server
-NOESCAPE 1
-ALLOWOPTIONS 1
-PROMPT 0
-menu width 80
-menu rows 14
-MENU TABMSGROW 24
-MENU MARGIN 10
-menu color border               30;44      #ffffffff #00000000 std
-EOF
-}
-
-start_services(){
-  hi "$1 $FUNCNAME"
-  service isc-dhcp-server restart   || die "Failed to start isc-dhcp-server"
-  service tftpd-hpa restart         || die "Failed to start ftpd-hpa"
-  service apache2 restart           || die "Failed to start apache2"
-  service nfs-kernel-server restart || die "Failed to start nfs-kernel-server"
-}
-
-ping -c 1 -W 2 8.8.8.8 1>/dev/null 2>/dev/null || die "Your vagrant bridge interface should be connected not to the internet!"
-
-install_dependencies "1.)"
-configuration "2.)"
-start_services "3.)"
+if [ "$SKIP_NETWORK_SERVICES" != 1 ]; then
+  systemctl enable --now dnsmasq nginx
+  systemctl restart dnsmasq nginx
+  curl -fsS -o /dev/null "http://127.0.0.1/preseed.cfg"
+fi
+log "ready: PXE boot a UEFI machine on this LAN. Preseed: http://$PXE_IP/preseed.cfg"

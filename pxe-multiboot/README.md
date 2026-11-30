@@ -1,35 +1,48 @@
-PXE Multiboot Server
-====================
+PXE server for headless Debian 13 on Minisforum MS-A2 CI runners
+=================================================================
 
-![PXE Boot Screenshot](http://jonschipp.com/pics/pxe-multiboot.jpg)
+`vagrant up` builds a small Debian 13 VM, bridged to your LAN, that PXE-boots
+UEFI machines into an **unattended, headless Debian 13 (trixie)** install
+(SSH key only, no desktop, passwordless sudo for the admin user).
+
+Why Debian 13 for the MS-A2: kernel 6.12 supports its Ryzen 9 7945HX/9955HX,
+Intel X710 (i40e), Intel i226-V (igc) and Realtek RTL8125 (r8169) in-tree, and
+the install pulls `firmware-mediatek` (MT7922 Wi-Fi), `firmware-realtek` and
+AMD microcode from `non-free-firmware`. Secure Boot works (signed shim/grub).
+
+## Requirements on the Mac running Vagrant
+
+- Vagrant 2.4+ with VirtualBox 7.1+, or VMware Fusion + `vagrant plugin install vagrant-vmware-desktop` (and the Vagrant VMware Utility).
+- **A wired Ethernet connection** on the same LAN as the MS-A2s. PXE cannot run over Wi-Fi, and bridging a VM to a Mac's Wi-Fi is unreliable for DHCP/PXE. An Ethernet/Thunderbolt adapter is needed if the Mac has none.
+
+## Use
 
 ```
-$ vagrant up
-```
-
-will provision a new PXE server with Linux images on your LAN via bridged network mode.
-It automatically detects your IP address and configures dhcpd, tftpd, etc. for you and will begin serving out the image to DHCP clients.
-Fire up the VM and then PXE boot a computer on your LAN.
-
-Change bridge to your interface if it differs.
-```
-config.vm.network "public_network", bridge: 'en0: Ethernet Alias'
-```
-
-You can set args a valid iso url to deploy the image of your choice.
-```
-config.vm.provision "shell", path: "new_iso.sh", args: "--os Ubuntu --version 14.0.1 --ramdisk initrd.gz --kernel linux --url http://releases.ubuntu.com/14.04/ubuntu-14.04.1-server-amd64.iso"
-```
-
-Use the new_iso and new_pxe scripts to install new images.
-
-The following command will add CentOS and DBAN as options to boot from, it will configure the entire thing beginning with downloading the iso, for PXE booting.
-```
-  ./new_iso --os CentOS --version 7.0 --url http://mirror.cs.uwp.edu/pub/centos/7.0.1406/isos/x86_64/CentOS-7.0-1406-x86_64-Minimal.iso"
-  ./new_iso --os dban --version 2.2.8 --url http://sourceforge.net/projects/dban/files/dban/dban-2.2.8/dban-2.2.8_i586.iso --kernel dban.bzi"
+export PXE_BRIDGE="en7: USB 10/100/1000 LAN"     # your wired adapter (VBoxManage list bridgedifs)
+export PXE_SSH_KEY_FILE=~/.ssh/id_ed25519.pub     # default
+export PXE_DISK=/dev/nvme0n1                      # DISK THAT GETS WIPED (default)
+export PXE_WIFI_SSID=... PXE_WIFI_PSK=...         # optional, Wi-Fi on the installed hosts
+vagrant up
 ```
 
-The following command will backup and replace the menu system to install Kali Linux via PXE boot.
-```
-  ./new_pxe --url http://repo.kali.org/kali/dists/kali/main/installer-i386/current/images/netboot/netboot.tar.gz
-```
+Then, on each MS-A2: plug in a wired port, set UEFI boot order to network
+(F7 / Del for setup), boot "Debian 13 headless (UEFI)". Install takes ~10
+minutes; the host reboots into Debian and is reachable by `ssh admin@ci-runner-<mac4>`
+(hostname gets the last 4 hex digits of its MAC). Wi-Fi comes up on its own if configured.
+
+DHCP mode: `PXE_DHCP_MODE=proxy` (default) leaves your router's DHCP alone and
+only adds PXE boot info. Use `full` only on an isolated network with no other DHCP server.
+
+## Security notes
+
+- The preseed (contains your public key and, if set, the Wi-Fi PSK via `/wifi.sh`) is served over plain HTTP to anyone on the LAN while the VM runs. Run `vagrant halt` when done, and use a throwaway Wi-Fi password or add Wi-Fi by hand after install.
+- The install **erases `PXE_DISK` on every machine that boots the menu entry**, with a 5 second delay and no confirmation. Halt the server when not provisioning.
+- The admin user has no password; SSH is key-only.
+
+## Layout
+
+- `Vagrantfile`: VM, providers, settings via `PXE_*` env vars
+- `provision.sh`: installs dnsmasq (TFTP + proxyDHCP) and nginx, downloads the Debian netboot image and firmware bundle, renders the preseed
+- `preseed.cfg.tpl`: the unattended install answers
+
+The older Ubuntu 14.04 / BIOS multi-ISO version of this repo is in git history.
