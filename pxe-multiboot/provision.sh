@@ -22,6 +22,27 @@ if [ -z "${PXE_NIC:-}" ]; then
   PXE_NIC=$(ip -o -4 addr show scope global | awk '$4 !~ /^10\.0\.2\./ {print $2}' | tail -n1)
 fi
 [ -n "$PXE_NIC" ] || { echo "no bridged NIC found; set PXE_NIC" >&2; exit 1; }
+if [ "$PXE_DHCP_MODE" = isolated ]; then
+  # Cable runs straight to the target (no router): this VM is the LAN's
+  # gateway, DHCP server and NAT to the internet (via the VM's NAT NIC).
+  PXE_IP=192.168.77.1
+  UPLINK=$(ip -o -4 route show default | awk '{print $5}' | head -n1)
+  cat > /etc/systemd/system/pxe-lan.service <<EOF
+[Unit]
+Description=Static address and NAT for the PXE LAN
+After=network-online.target
+Before=dnsmasq.service nginx.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'ip addr flush dev $PXE_NIC; ip addr add $PXE_IP/24 dev $PXE_NIC; ip link set $PXE_NIC up; sysctl -qw net.ipv4.ip_forward=1; nft delete table ip pxe_nat 2>/dev/null; nft add table ip pxe_nat; nft "add chain ip pxe_nat post { type nat hook postrouting priority 100; }"; nft add rule ip pxe_nat post oifname "$UPLINK" masquerade'
+[Install]
+WantedBy=multi-user.target
+EOF
+  apt-get install -qy nftables >/dev/null
+  systemctl daemon-reload
+  [ "$SKIP_NETWORK_SERVICES" = 1 ] || systemctl enable --now pxe-lan.service
+fi
 PXE_IP=${PXE_IP:-$(ip -4 -o addr show "$PXE_NIC" | awk '{print $4}' | cut -d/ -f1 | head -n1)}
 [ -n "$PXE_IP" ] || { echo "no IPv4 on $PXE_NIC (bridge to a wired NIC with DHCP)" >&2; exit 1; }
 log "serving from $PXE_NIC / $PXE_IP (mode: $PXE_DHCP_MODE)"
@@ -120,10 +141,11 @@ log "configuring dnsmasq"
   echo "enable-tftp"
   echo "tftp-root=$TFTP"
   echo "log-dhcp"
-  if [ "$PXE_DHCP_MODE" = full ]; then
+  if [ "$PXE_DHCP_MODE" = full ] || [ "$PXE_DHCP_MODE" = isolated ]; then
     net=$(echo "$PXE_IP" | cut -d. -f1-3)
     echo "dhcp-range=$net.100,$net.200,12h"
     echo "dhcp-option=option:router,$PXE_IP"
+    echo "dhcp-option=option:dns-server,1.1.1.1,9.9.9.9"
     echo "dhcp-match=set:efi64,option:client-arch,7"
     echo "dhcp-match=set:efi64,option:client-arch,9"
     echo "dhcp-boot=tag:efi64,debian-installer/amd64/bootnetx64.efi"
