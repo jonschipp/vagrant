@@ -39,6 +39,8 @@ ExecStart=/bin/sh -c 'ip addr flush dev $PXE_NIC; ip addr add $PXE_IP/24 dev $PX
 [Install]
 WantedBy=multi-user.target
 EOF
+  # Drop Vagrant's DHCP stanza for the bridged NIC so it can't overwrite the static address
+  sed -i '/^#VAGRANT-BEGIN/,/^#VAGRANT-END/d' /etc/network/interfaces
   apt-get install -qy nftables >/dev/null
   systemctl daemon-reload
   [ "$SKIP_NETWORK_SERVICES" = 1 ] || systemctl enable --now pxe-lan.service
