@@ -33,11 +33,26 @@ minutes; the host reboots into Debian and is reachable by `ssh admin@ci-runner-<
 DHCP mode: `PXE_DHCP_MODE=proxy` (default) leaves your router's DHCP alone and
 only adds PXE boot info. Use `full` only on an isolated network with no other DHCP server.
 
+### Direct cable to one MS-A2 (no router) — the tested setup
+
+```
+export PXE_DHCP_MODE=isolated PXE_LOADER=ipxe PXE_ADMIN_USER=<you>
+networksetup -setnetworkserviceenabled "USB 10/100/1000 LAN" off   # Mac must not take a lease from the VM
+vagrant up
+```
+
+- `isolated`: the VM is the LAN's DHCP server, gateway and NAT (192.168.77.0/24); the host gets internet through the VM.
+- `PXE_LOADER=ipxe` and **Secure Boot off** in the BIOS: on the MS-A2 firmware GRUB comes up with no network and no keyboard, iPXE works. (`grub` is the default and works where its network stack does.)
+- After the install the host reboots; put NVMe first in the boot order (or it reinstalls), then reach it via the VM:
+  `ssh -i ~/.ssh/ci-runners -o ProxyCommand="ssh -i .vagrant/machines/default/virtualbox/private_key -p 2250 -W %h:%p vagrant@127.0.0.1" <user>@<lease IP>`
+  (lease IP: `/var/lib/misc/dnsmasq.leases` on the VM).
+- Do one machine at a time; `vagrant halt` when finished.
+
 ## Security notes
 
 - The preseed (contains your public key and, if set, the Wi-Fi PSK via `/wifi.sh`) is served over plain HTTP to anyone on the LAN while the VM runs. Run `vagrant halt` when done, and use a throwaway Wi-Fi password or add Wi-Fi by hand after install.
 - The install **erases `PXE_DISK` on every machine that boots the menu entry**, with a 5 second delay and no confirmation. Halt the server when not provisioning.
-- The admin user has no password; SSH is key-only.
+- The admin user has no password at install; SSH is key-only. Set one afterwards (`sudo passwd <user>`) if you want console logins.
 
 ## Layout
 
