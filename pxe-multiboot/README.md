@@ -48,6 +48,14 @@ vagrant up
   (lease IP: `/var/lib/misc/dnsmasq.leases` on the VM).
 - Do one machine at a time; `vagrant halt` when finished.
 
+### CI runners (done by hand after the install)
+
+On each host: `docker.io git curl jq build-essential unzip`, then the GitHub Actions runner
+(`actions-runner-linux-x64`, sha256-checked) registered at the org with labels
+`ctk-minisforum,<host>` and installed as a boot service (`sudo ./svc.sh install <user>`).
+Run `sudo ./bin/installdependencies.sh` first or `config.sh` fails on libicu.
+Registration is not part of the PXE install, so a reinstalled host must be re-registered.
+
 ## Security notes
 
 - The preseed (contains your public key and, if set, the Wi-Fi PSK via `/wifi.sh`) is served over plain HTTP to anyone on the LAN while the VM runs. Run `vagrant halt` when done, and use a throwaway Wi-Fi password or add Wi-Fi by hand after install.
