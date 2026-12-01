@@ -70,5 +70,5 @@ d-i preseed/late_command string \
   chmod 440 /target/etc/sudoers.d/90-@@ADMIN_USER@@ ; \
   mac=$(cat /sys/class/net/$(ip -o route show default | sed 's/.* dev \([^ ]*\).*/\1/' | head -n1)/address | tr -d : | tail -c 5) ; \
   echo "@@HOSTNAME_PREFIX@@-$mac" > /target/etc/hostname ; \
-  sed -i "s/@@HOSTNAME_PREFIX@@/@@HOSTNAME_PREFIX@@-$mac/" /target/etc/hosts ; \
+  sed -i "s/^127\.0\.1\.1.*/127.0.1.1 @@HOSTNAME_PREFIX@@-$mac/" /target/etc/hosts ; \
   wget -q -O /tmp/wifi.sh http://@@PXE_IP@@/wifi.sh && sh /tmp/wifi.sh /target || true
