@@ -81,7 +81,7 @@ ln -sfn "$TFTP/debian-installer/amd64/firmware.cpio.gz" "$WWW/d-i/firmware.cpio.
 cp /usr/lib/ipxe/ipxe.efi "$TFTP/ipxe.efi"
 cat > "$WWW/boot.ipxe" <<EOF
 #!ipxe
-kernel http://$PXE_IP/d-i/linux auto=true priority=critical url=http://$PXE_IP/preseed.cfg initrd=initrd.gz initrd=firmware.cpio.gz --- quiet
+kernel http://$PXE_IP/d-i/linux auto=true priority=critical netcfg/choose_interface=auto netcfg/get_hostname=ci-runner netcfg/get_domain=local url=http://$PXE_IP/preseed.cfg initrd=initrd.gz initrd=firmware.cpio.gz --- quiet
 initrd --name initrd.gz http://$PXE_IP/d-i/initrd.gz
 initrd --name firmware.cpio.gz http://$PXE_IP/d-i/firmware.cpio.gz
 boot
@@ -93,7 +93,7 @@ cat > "$TFTP/debian-installer/amd64/grub/grub.cfg" <<'EOF'
 set default=0
 set timeout=5
 menuentry 'Automated headless Debian 13 install (WIPES the target disk)' {
-    linux  /debian-installer/amd64/linux auto=true priority=critical url=http://${net_default_server}/preseed.cfg vga=788 --- quiet
+    linux  /debian-installer/amd64/linux auto=true priority=critical netcfg/choose_interface=auto netcfg/get_hostname=ci-runner netcfg/get_domain=local url=http://${net_default_server}/preseed.cfg vga=788 --- quiet
     initrd /debian-installer/amd64/initrd.gz /debian-installer/amd64/firmware.cpio.gz
 }
 menuentry 'Manual Debian 13 install' {
