@@ -4,7 +4,7 @@
 set -euo pipefail
 
 : "${PXE_SSH_KEY:?}" "${PXE_ADMIN_USER:=admin}" "${PXE_DISK:=/dev/nvme0n1}"
-: "${PXE_HOSTNAME_PREFIX:=ci-runner}" "${PXE_DHCP_MODE:=proxy}"
+: "${PXE_HOSTNAME_PREFIX:=ci-runner}" "${PXE_DHCP_MODE:=proxy}" "${PXE_LOADER:=grub}"
 : "${PXE_WIFI_SSID:=}" "${PXE_WIFI_PSK:=}"
 SUITE=trixie
 MIRROR=https://deb.debian.org/debian
@@ -52,7 +52,7 @@ log "serving from $PXE_NIC / $PXE_IP (mode: $PXE_DHCP_MODE)"
 log "installing packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -qy dnsmasq nginx-light curl ca-certificates
+apt-get install -qy dnsmasq nginx-light curl ca-certificates ipxe
 
 log "fetching Debian $SUITE netboot + firmware bundle"
 mkdir -p "$TFTP" "$WWW"
@@ -72,6 +72,20 @@ install -m 644 $cache/firmware.cpio.gz "$TFTP/debian-installer/amd64/firmware.cp
 ln -sfn debian-installer/amd64/grubx64.efi "$TFTP/grubx64.efi"
 ln -sfn debian-installer/amd64/grub "$TFTP/grub"
 ln -sfn debian-installer/amd64/grub/grub.cfg "$TFTP/grub.cfg"
+
+# iPXE path (PXE_LOADER=ipxe; needs Secure Boot off): its own NIC drivers, no GRUB.
+mkdir -p "$WWW/d-i"
+ln -sfn "$TFTP/debian-installer/amd64/linux" "$WWW/d-i/linux"
+ln -sfn "$TFTP/debian-installer/amd64/initrd.gz" "$WWW/d-i/initrd.gz"
+ln -sfn "$TFTP/debian-installer/amd64/firmware.cpio.gz" "$WWW/d-i/firmware.cpio.gz"
+cp /usr/lib/ipxe/ipxe.efi "$TFTP/ipxe.efi"
+cat > "$WWW/boot.ipxe" <<EOF
+#!ipxe
+kernel http://$PXE_IP/d-i/linux auto=true priority=critical url=http://$PXE_IP/preseed.cfg initrd=initrd.gz initrd=firmware.cpio.gz --- quiet
+initrd --name initrd.gz http://$PXE_IP/d-i/initrd.gz
+initrd --name firmware.cpio.gz http://$PXE_IP/d-i/firmware.cpio.gz
+boot
+EOF
 
 # UEFI menu. $net_default_server is the TFTP server the client booted from,
 # so the server's IP never needs to be baked in.
@@ -154,7 +168,13 @@ log "configuring dnsmasq"
     echo "dhcp-option=option:dns-server,1.1.1.1,9.9.9.9"
     echo "dhcp-match=set:efi64,option:client-arch,7"
     echo "dhcp-match=set:efi64,option:client-arch,9"
-    echo "dhcp-boot=tag:efi64,debian-installer/amd64/bootnetx64.efi"
+    if [ "$PXE_LOADER" = ipxe ]; then
+      echo "dhcp-match=set:ipxe,175"
+      echo "dhcp-boot=tag:ipxe,http://$PXE_IP/boot.ipxe"
+      echo "dhcp-boot=tag:efi64,tag:!ipxe,ipxe.efi"
+    else
+      echo "dhcp-boot=tag:efi64,debian-installer/amd64/bootnetx64.efi"
+    fi
   else
     # proxyDHCP: the existing router keeps handing out addresses
     echo "dhcp-range=$PXE_IP,proxy"

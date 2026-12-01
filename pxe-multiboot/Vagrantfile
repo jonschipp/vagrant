@@ -37,6 +37,7 @@ Vagrant.configure("2") do |config|
     "PXE_WIFI_PSK"        => ENV.fetch("PXE_WIFI_PSK", ""),
     "PXE_HOSTNAME_PREFIX" => ENV.fetch("PXE_HOSTNAME_PREFIX", "ci-runner"),
     "PXE_DHCP_MODE"       => ENV.fetch("PXE_DHCP_MODE", "proxy"),
+    "PXE_LOADER"          => ENV.fetch("PXE_LOADER", "grub"),
   }
 
   config.vm.provider "virtualbox" do |vb|
