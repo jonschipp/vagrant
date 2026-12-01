@@ -71,6 +71,7 @@ install -m 644 $cache/firmware.cpio.gz "$TFTP/debian-installer/amd64/firmware.cp
 # shim fetches grubx64.efi (and grub fetches its config) relative to the TFTP root
 ln -sfn debian-installer/amd64/grubx64.efi "$TFTP/grubx64.efi"
 ln -sfn debian-installer/amd64/grub "$TFTP/grub"
+ln -sfn debian-installer/amd64/grub/grub.cfg "$TFTP/grub.cfg"
 
 # UEFI menu. $net_default_server is the TFTP server the client booted from,
 # so the server's IP never needs to be baked in.
