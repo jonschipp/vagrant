@@ -68,6 +68,9 @@ want=$(grep -E ' firmware\.cpio\.gz$' $cache/firmware.SHA256SUMS | awk '{print $
 [ -n "$want" ] && echo "$want  $cache/firmware.cpio.gz" | sha256sum -c - || { rm -f $cache/firmware.cpio.gz; echo "firmware.cpio.gz checksum failed" >&2; exit 1; }
 tar -xzf $cache/netboot.tar.gz -C "$TFTP"
 install -m 644 $cache/firmware.cpio.gz "$TFTP/debian-installer/amd64/firmware.cpio.gz"
+# shim fetches grubx64.efi (and grub fetches its config) relative to the TFTP root
+ln -sfn debian-installer/amd64/grubx64.efi "$TFTP/grubx64.efi"
+ln -sfn debian-installer/amd64/grub "$TFTP/grub"
 
 # UEFI menu. $net_default_server is the TFTP server the client booted from,
 # so the server's IP never needs to be baked in.
