@@ -37,7 +37,14 @@ $py -m http.server "$port" --bind 127.0.0.1 --directory "$tmp/www" >/dev/null 2>
 sleep 1
 ./usb-stick.sh "$tmp/stick" "127.0.0.1:$port" >/dev/null 2>&1 && ok "usb-stick.sh writes the stick" || bad "usb-stick.sh writes the stick"
 cmp -s "$tmp/www/ipxe.efi" "$tmp/stick/EFI/BOOT/BOOTX64.EFI" && ok "the stick boots iPXE (EFI/BOOT/BOOTX64.EFI)" || bad "the stick boots iPXE (EFI/BOOT/BOOTX64.EFI)"
-cmp -s "$tmp/www/autoexec.ipxe" "$tmp/stick/autoexec.ipxe" && ok "the stick carries autoexec.ipxe" || bad "the stick carries autoexec.ipxe"
+printf '#!ipxe\ndhcp\nchain http://127.0.0.1:%s/boot.ipxe\n' "$port" | cmp -s - "$tmp/stick/autoexec.ipxe" && ok "the stick's autoexec.ipxe is written locally and chains to the server" || bad "the stick's autoexec.ipxe is written locally and chains to the server"
+sum=$(shasum -a 256 "$tmp/www/ipxe.efi" | cut -d' ' -f1)
+rm -rf "$tmp/stick2"; mkdir -p "$tmp/stick2"
+USB_IPXE_SHA256=$sum ./usb-stick.sh "$tmp/stick2" "127.0.0.1:$port" >/dev/null 2>&1 && ok "a matching pinned hash is accepted" || bad "a matching pinned hash is accepted"
+USB_IPXE_SHA256=$(printf '0%.0s' {1..64}) ./usb-stick.sh "$tmp/stick2" "127.0.0.1:$port" >/dev/null 2>&1 && bad "refuses a loader whose hash does not match" || ok "refuses a loader whose hash does not match"
+[ -e "$tmp/stick2/EFI/BOOT/BOOTX64.EFI.part" ] && bad "a refused loader leaves no file" || ok "a refused loader leaves no file"
+printf '<html>not found</html>' > "$tmp/www/ipxe.efi"
+./usb-stick.sh "$tmp/stick2" "127.0.0.1:$port" >/dev/null 2>&1 && bad "refuses a download that is not an EFI program" || ok "refuses a download that is not an EFI program"
 ./usb-stick.sh / "127.0.0.1:$port" >/dev/null 2>&1 && bad "refuses to write to /" || ok "refuses to write to /"
 ./usb-stick.sh "$tmp/stick" 'evil;rm' >/dev/null 2>&1 && bad "refuses a malformed server address" || ok "refuses a malformed server address"
 kill $srv 2>/dev/null

@@ -62,7 +62,9 @@ With the VM running, format a stick as FAT32 and run
 `./usb-stick.sh /Volumes/PXE <VM IP>` (on a Mac: `diskutil eraseDisk FAT32 PXE MBR /dev/diskN`
 first, after checking N with `diskutil list`). It copies the VM's `ipxe.efi` to
 `EFI/BOOT/BOOTX64.EFI` and an `autoexec.ipxe` that chains to the same `boot.ipxe`, so the
-install is identical. Boot the target from USB with Secure Boot off. The stick holds no secret.
+install is identical. It prints the loader's sha256 to compare with `sha256sum /srv/tftp/ipxe.efi`
+on the VM (`USB_IPXE_SHA256=<hex>` makes the script refuse a mismatch). Boot the target from
+USB with Secure Boot off. The stick holds no secret.
 
 ### BIOS checklist (Minisforum MS-A2, once per box; menu names vary by BIOS version)
 
