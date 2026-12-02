@@ -4,3 +4,6 @@
 - [x] As an operator, I can PXE install two Minisforum MS-A2 hosts and have them come up on Wi-Fi as CI runners (verified live 2026-11-30: ci1 and ci2 installed, on Wi-Fi, reachable by `ssh ci1`/`ssh ci2`, GitHub runners online in cybertoolchain, ci2 runner returned on its own after a reboot).
 - [x] As an operator, I can run the PXE server VM on the Mac with VirtualBox (validated; VMware Fusion not tested).
 - [ ] As an operator, each installed host registers itself as a CI runner (not built; runner software is out of scope so far).
+- [ ] As an operator, I can PXE install a new CI host that comes up wired on the port it booted from, named by its DHCP reservation, with Docker, buildx, jq, nftables and gh, the admin user in the docker group and lingering, ready for the fleet's onboarding command the same day (built and render-tested 2026-12-01; not yet installed on a real box).
+- [ ] As an operator, I can boot the same install from a USB stick when a machine's network boot fails (built and tested against a local server 2026-12-01; not yet booted on hardware).
+- [ ] As the owner of a public repo, I can be sure no password, hash, Wi-Fi key or private key is committed or served (validate.sh on the repo and on every rendered preseed; tests/run.sh passes 2026-12-01; open until merged and used for a real install).

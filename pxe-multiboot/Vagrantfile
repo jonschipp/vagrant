@@ -12,6 +12,7 @@
 #   PXE_DISK          disk to wipe and install to (default: /dev/nvme0n1)
 #   PXE_WIFI_SSID / PXE_WIFI_PSK   optional: configure Wi-Fi on the installed host
 #   PXE_HOSTNAME_PREFIX            hostname prefix (default: ci-runner)
+#   PXE_HOSTS         "<mac>=<name> ..." DHCP host names (full/isolated mode)
 #   PXE_DHCP_MODE     proxy (default, router keeps DHCP) or full (dnsmasq serves DHCP)
 
 key_file = File.expand_path(ENV.fetch("PXE_SSH_KEY_FILE", "~/.ssh/id_ed25519.pub"))
@@ -29,6 +30,7 @@ Vagrant.configure("2") do |config|
   config.vm.synced_folder ".", "/vagrant", disabled: true
 
   config.vm.provision "file", source: "preseed.cfg.tpl", destination: "/tmp/preseed.cfg.tpl"
+  config.vm.provision "file", source: "validate.sh", destination: "/tmp/validate.sh"
   config.vm.provision "shell", path: "provision.sh", env: {
     "PXE_SSH_KEY"         => File.read(key_file).strip,
     "PXE_ADMIN_USER"      => ENV.fetch("PXE_ADMIN_USER", "admin"),
@@ -38,6 +40,7 @@ Vagrant.configure("2") do |config|
     "PXE_HOSTNAME_PREFIX" => ENV.fetch("PXE_HOSTNAME_PREFIX", "ci-runner"),
     "PXE_DHCP_MODE"       => ENV.fetch("PXE_DHCP_MODE", "proxy"),
     "PXE_LOADER"          => ENV.fetch("PXE_LOADER", "grub"),
+    "PXE_HOSTS"           => ENV.fetch("PXE_HOSTS", ""),
   }
 
   config.vm.provider "virtualbox" do |vb|
