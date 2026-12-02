@@ -20,7 +20,7 @@ want=${USB_IPXE_SHA256:-}
 [ -z "$want" ] || [[ $want =~ ^[0-9a-fA-F]{64}$ ]] || { echo "USB_IPXE_SHA256 must be 64 hex digits" >&2; exit 1; }
 mkdir -p "$dir/EFI/BOOT"
 part="$dir/EFI/BOOT/BOOTX64.EFI.part"; trap 'rm -f "$part"' EXIT
-curl -fsS -o "$part" "http://$server/ipxe.efi"
+curl -fsS --connect-timeout 10 --max-time 120 -o "$part" "http://$server/ipxe.efi"
 [ "$(head -c 2 "$part")" = MZ ] || { echo "http://$server/ipxe.efi is not an EFI program" >&2; exit 1; }
 got=$(shasum -a 256 "$part" 2>/dev/null || sha256sum "$part"); got=${got%% *}
 if [ -n "$want" ] && [ "$got" != "$(printf '%s' "$want" | tr 'A-F' 'a-f')" ]; then

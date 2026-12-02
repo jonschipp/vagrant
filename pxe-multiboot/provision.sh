@@ -13,7 +13,12 @@ case "$PXE_SSH_KEY" in *PRIVATE*|*$'\n'*|*\'*) echo "PXE_SSH_KEY must be one Ope
 # PXE_HOSTS="<mac>=<name> ...": DHCP host names for full/isolated mode (proxy mode: set them on the router).
 for h in $PXE_HOSTS; do
   [[ $h =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}=[a-z][a-z0-9-]{0,40}$ ]] || { echo "PXE_HOSTS entry '$h' is not <lowercase mac>=<name>" >&2; exit 1; }
+  case " ${seen:-} " in *" ${h%%=*} "*) echo "PXE_HOSTS lists ${h%%=*} twice" >&2; exit 1;; esac
+  seen="${seen:-} ${h%%=*}"
 done
+if [ -n "$PXE_HOSTS" ] && [ "$PXE_DHCP_MODE" = proxy ]; then
+  echo "warning: PXE_HOSTS is ignored in proxy mode; set the reservations on the router" >&2
+fi
 SUITE=trixie
 MIRROR=https://deb.debian.org/debian
 TFTP=/srv/tftp
@@ -126,7 +131,8 @@ sed -e "s|@@ADMIN_USER@@|$(esc "$PXE_ADMIN_USER")|g" \
     -e "s|@@PXE_IP@@|$PXE_IP|g" \
     "$PRESEED_TPL" > "$WWW/preseed.cfg"
 chmod 644 "$WWW/preseed.cfg"
-# What is served must hold no password, hash, Wi-Fi key or private key.
+# The preseed must hold no password, hash, Wi-Fi key or private key. (The optional
+# wifi.sh below does carry the Wi-Fi key, over plain HTTP; CI hosts don't use it.)
 bash "$(dirname "$PRESEED_TPL")/validate.sh" "$WWW/preseed.cfg"
 
 # Optional Wi-Fi profile for the installed host (NetworkManager, any wlan).

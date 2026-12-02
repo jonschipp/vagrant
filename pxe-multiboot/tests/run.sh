@@ -16,12 +16,18 @@ tmp=$(mktemp -d "$PWD/tests/.out.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
 
 # --- validate.sh: no password, hash or Wi-Fi key in what we serve or commit ---
 ./validate.sh --repo .. >/dev/null 2>&1 && ok "repo has no password, hash or Wi-Fi key" || bad "repo has no password, hash or Wi-Fi key"
-printf 'd-i passwd/user-password-crypted password !\nd-i pkgsel/include string wpasupplicant\n' > "$tmp/clean.cfg"
-./validate.sh "$tmp/clean.cfg" >/dev/null 2>&1 && ok "a locked password and the wpasupplicant package pass" || bad "a locked password and the wpasupplicant package pass"
+printf 'd-i passwd/user-password-crypted password !\nd-i pkgsel/include string wpasupplicant\n# set the password for root here\n  # the password policy lives elsewhere\nrootpw --lock\n' > "$tmp/clean.cfg"
+./validate.sh "$tmp/clean.cfg" >/dev/null 2>&1 && ok "a locked password, a locked root, comments and the wpasupplicant package pass" || bad "a locked password, a locked root, comments and the wpasupplicant package pass"
 n=0
 for line in 'd-i passwd/user-password-crypted password $6$salt$abcdefghijkl' \
             'd-i passwd/user-password password hunter22' \
             'user administrator --password changeme' \
+            'user admin --password=changeme' \
+            'rootpw hunter2' \
+            'rootpw --plaintext hunter2' \
+            'd-i netcfg/wireless_wpa string supersecret' \
+            'd-i passwd/user-password password hunter22 # comment after' \
+            '# rootpw hunter2' \
             'psk=correcthorse' \
             'key-mgmt=wpa-psk' \
             '-----BEGIN OPENSSH PRIVATE KEY-----'; do
@@ -86,7 +92,7 @@ has   "$tmp/autoexec.ipxe" '^chain http://[0-9.]+/boot\.ipxe' "the USB stick cha
 ./validate.sh "$P" >/dev/null 2>&1 && ok "rendered preseed passes the secret check" || bad "rendered preseed passes the secret check"
 
 # A bad PXE_HOSTS entry or a private key instead of a public one stops the render.
-for envs in "PXE_HOSTS=58:47:ca:00:00:03=ci3;rm" "PXE_SSH_KEY=-----BEGIN OPENSSH PRIVATE KEY-----"; do
+for envs in "PXE_HOSTS=58:47:ca:00:00:03=ci3;rm" "PXE_HOSTS=58:47:ca:00:00:03=ci3 58:47:ca:00:00:03=ci4" "PXE_SSH_KEY=-----BEGIN OPENSSH PRIVATE KEY-----"; do
   docker run --rm -v "$PWD:/src:ro" -e SKIP_NETWORK_SERVICES=1 -e PXE_NIC=eth0 -e PRESEED_TPL=/src/preseed.cfg.tpl \
     -e PXE_SSH_KEY="$key" -e PXE_DHCP_MODE=full -e "$envs" debian:trixie bash -c '
       apt-get update -qq >/dev/null && apt-get install -qy iproute2 >/dev/null 2>&1; bash /src/provision.sh' >/dev/null 2>&1 \
