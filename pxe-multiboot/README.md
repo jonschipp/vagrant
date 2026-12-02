@@ -3,7 +3,9 @@ PXE server for headless Debian 13 on Minisforum MS-A2 CI runners
 
 `vagrant up` builds a small Debian 13 VM, bridged to your LAN, that PXE-boots
 UEFI machines into an **unattended, headless Debian 13 (trixie)** install
-(SSH key only, no desktop, passwordless sudo for the admin user).
+(SSH key only, no desktop, passwordless sudo for the admin user), ready for a CI
+runner host: Docker, buildx, jq, nftables and gh installed, the admin user in the
+`docker` group and lingering (its user services start at boot).
 
 Why Debian 13 for the MS-A2: kernel 6.12 supports its Ryzen 9 7945HX/9955HX,
 Intel X710 (i40e), Intel i226-V (igc) and Realtek RTL8125 (r8169) in-tree, and
@@ -27,8 +29,14 @@ vagrant up
 
 Then, on each MS-A2: plug in a wired port, set UEFI boot order to network
 (F7 / Del for setup), boot "Debian 13 headless (UEFI)". Install takes ~10
-minutes; the host reboots into Debian and is reachable by `ssh admin@ci-runner-<mac4>`
-(hostname gets the last 4 hex digits of its MAC). Wi-Fi comes up on its own if configured.
+minutes; the host reboots into Debian. It installs on the port it booted from
+(the boot loader passes that port's MAC), and takes its host name from the DHCP
+reservation; with none, it is `ci-runner-<last 4 hex of the MAC>`. Wi-Fi comes up
+on its own if configured (not for CI hosts: they are wired only).
+
+`PXE_HOSTS="58:47:ca:aa:bb:01=ci3 58:47:ca:aa:bb:02=ci4"` gives each MAC its host
+name when this VM is the DHCP server (`full` or `isolated` mode); in `proxy` mode
+set the reservation on the router instead.
 
 DHCP mode: `PXE_DHCP_MODE=proxy` (default) leaves your router's DHCP alone and
 only adds PXE boot info. Use `full` only on an isolated network with no other DHCP server.
@@ -48,16 +56,38 @@ vagrant up
   (lease IP: `/var/lib/misc/dnsmasq.leases` on the VM).
 - Do one machine at a time; `vagrant halt` when finished.
 
-### CI runners (done by hand after the install)
+### USB stick (when the firmware's own network boot fails)
 
-On each host: `docker.io git curl jq build-essential unzip`, then the GitHub Actions runner
-(`actions-runner-linux-x64`, sha256-checked) registered at the org with labels
-`ctk-minisforum,<host>` and installed as a boot service (`sudo ./svc.sh install <user>`).
-Run `sudo ./bin/installdependencies.sh` first or `config.sh` fails on libicu.
-Registration is not part of the PXE install, so a reinstalled host must be re-registered.
+With the VM running, format a stick as FAT32 and run
+`./usb-stick.sh /Volumes/PXE <VM IP>` (on a Mac: `diskutil eraseDisk FAT32 PXE MBR /dev/diskN`
+first, after checking N with `diskutil list`). It copies the VM's `ipxe.efi` to
+`EFI/BOOT/BOOTX64.EFI` and an `autoexec.ipxe` that chains to the same `boot.ipxe`, so the
+install is identical. Boot the target from USB with Secure Boot off. The stick holds no secret.
+
+### BIOS checklist (Minisforum MS-A2, once per box; menu names vary by BIOS version)
+
+1. Del at power-on for setup. Security: **Secure Boot off** (iPXE is unsigned).
+2. Advanced > Network Stack: **enabled**, IPv4 PXE **enabled**, IPv6 PXE off.
+3. Boot: network (or the USB stick) first for the install.
+4. After the install: **NVMe first**, or the box reinstalls on the next boot.
+5. Power: restore on AC power loss **on**, so a CI host comes back after an outage.
+6. Note the wired MAC (Network Stack page or the label) for the DHCP reservation.
+
+### CI runner hosts
+
+The install stops at a clean host. The CI fleet's own onboarding command (in the CI
+repo, run from the operator's laptop) does the rest: pinned checkout, secrets,
+the runner installer, a burn-in run, a reboot proof and the shared labels. Never
+hand-install `actions-runner` on these hosts.
 
 ## Security notes
 
+- This repo is public: it must never hold a password, a password hash, a Wi-Fi key or a
+  private key. `./validate.sh --repo ..` checks the install configs, and `provision.sh`
+  refuses to serve a preseed that fails `validate.sh`. `tests/run.sh` runs both, plus a
+  full render in a Debian 13 container (needs Docker).
+- Only a public key goes on the hosts; `provision.sh` refuses anything else in `PXE_SSH_KEY`.
+  Password and root logins over ssh are off.
 - The preseed (contains your public key and, if set, the Wi-Fi PSK via `/wifi.sh`) is served over plain HTTP to anyone on the LAN while the VM runs. Run `vagrant halt` when done, and use a throwaway Wi-Fi password or add Wi-Fi by hand after install.
 - The install **erases `PXE_DISK` on every machine that boots the menu entry**, with a 5 second delay and no confirmation. Halt the server when not provisioning.
 - The admin user has no password at install; SSH is key-only. Set one afterwards (`sudo passwd <user>`) if you want console logins.
@@ -67,5 +97,8 @@ Registration is not part of the PXE install, so a reinstalled host must be re-re
 - `Vagrantfile`: VM, providers, settings via `PXE_*` env vars
 - `provision.sh`: installs dnsmasq (TFTP + proxyDHCP) and nginx, downloads the Debian netboot image and firmware bundle, renders the preseed
 - `preseed.cfg.tpl`: the unattended install answers
+- `validate.sh`: refuses passwords, hashes, Wi-Fi keys and private keys
+- `usb-stick.sh`: USB boot stick for a machine whose network boot fails
+- `tests/run.sh`: the checks above plus a render in Debian 13 (Docker)
 
 The older Ubuntu 14.04 / BIOS multi-ISO version of this repo is in git history.

@@ -5,7 +5,15 @@ set -euo pipefail
 
 : "${PXE_SSH_KEY:?}" "${PXE_ADMIN_USER:=admin}" "${PXE_DISK:=/dev/nvme0n1}"
 : "${PXE_HOSTNAME_PREFIX:=ci-runner}" "${PXE_DHCP_MODE:=proxy}" "${PXE_LOADER:=grub}"
-: "${PXE_WIFI_SSID:=}" "${PXE_WIFI_PSK:=}"
+: "${PXE_WIFI_SSID:=}" "${PXE_WIFI_PSK:=}" "${PXE_HOSTS:=}"
+# Only a public key goes on the hosts; a private key here is a mistake.
+case "$PXE_SSH_KEY" in ssh-ed25519\ *|ssh-rsa\ *|ecdsa-sha2-*|sk-ssh-ed25519@openssh.com\ *|sk-ecdsa-sha2-*) ;;
+  *) echo "PXE_SSH_KEY must be one OpenSSH public key line" >&2; exit 1;; esac
+case "$PXE_SSH_KEY" in *PRIVATE*|*$'\n'*|*\'*) echo "PXE_SSH_KEY must be one OpenSSH public key line" >&2; exit 1;; esac
+# PXE_HOSTS="<mac>=<name> ...": DHCP host names for full/isolated mode (proxy mode: set them on the router).
+for h in $PXE_HOSTS; do
+  [[ $h =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}=[a-z][a-z0-9-]{0,40}$ ]] || { echo "PXE_HOSTS entry '$h' is not <lowercase mac>=<name>" >&2; exit 1; }
+done
 SUITE=trixie
 MIRROR=https://deb.debian.org/debian
 TFTP=/srv/tftp
@@ -81,11 +89,16 @@ ln -sfn "$TFTP/debian-installer/amd64/firmware.cpio.gz" "$WWW/d-i/firmware.cpio.
 cp /usr/lib/ipxe/ipxe.efi "$TFTP/ipxe.efi"
 cat > "$WWW/boot.ipxe" <<EOF
 #!ipxe
-kernel http://$PXE_IP/d-i/linux auto=true priority=critical netcfg/choose_interface=enp4s0 netcfg/get_hostname=ci-runner netcfg/get_domain=local passwd/username=$PXE_ADMIN_USER url=http://$PXE_IP/preseed.cfg initrd=initrd.gz initrd=firmware.cpio.gz --- quiet
+kernel http://$PXE_IP/d-i/linux auto=true priority=critical netcfg/choose_interface=\${netX/mac} netcfg/get_hostname=$PXE_HOSTNAME_PREFIX netcfg/get_domain=local passwd/username=$PXE_ADMIN_USER url=http://$PXE_IP/preseed.cfg initrd=initrd.gz initrd=firmware.cpio.gz --- quiet
 initrd --name initrd.gz http://$PXE_IP/d-i/initrd.gz
 initrd --name firmware.cpio.gz http://$PXE_IP/d-i/firmware.cpio.gz
 boot
 EOF
+# USB stick fallback (when the firmware's own PXE fails): ipxe.efi as the stick's
+# EFI/BOOT/BOOTX64.EFI runs autoexec.ipxe from the stick, which chains to boot.ipxe
+# here. usb-stick.sh writes both onto a mounted FAT32 stick.
+ln -sfn "$TFTP/ipxe.efi" "$WWW/ipxe.efi"
+printf '#!ipxe\ndhcp\nchain http://%s/boot.ipxe\n' "$PXE_IP" > "$WWW/autoexec.ipxe"
 
 # UEFI menu. $net_default_server is the TFTP server the client booted from,
 # so the server's IP never needs to be baked in.
@@ -93,7 +106,7 @@ cat > "$TFTP/debian-installer/amd64/grub/grub.cfg" <<'EOF'
 set default=0
 set timeout=5
 menuentry 'Automated headless Debian 13 install (WIPES the target disk)' {
-    linux  /debian-installer/amd64/linux auto=true priority=critical netcfg/choose_interface=enp4s0 netcfg/get_hostname=ci-runner netcfg/get_domain=local passwd/username=@@ADMIN_USER@@ url=http://${net_default_server}/preseed.cfg vga=788 --- quiet
+    linux  /debian-installer/amd64/linux auto=true priority=critical netcfg/choose_interface=auto BOOTIF=01-${net_default_mac} netcfg/get_hostname=@@HOSTNAME_PREFIX@@ netcfg/get_domain=local passwd/username=@@ADMIN_USER@@ url=http://${net_default_server}/preseed.cfg vga=788 --- quiet
     initrd /debian-installer/amd64/initrd.gz /debian-installer/amd64/firmware.cpio.gz
 }
 menuentry 'Manual Debian 13 install' {
@@ -102,7 +115,7 @@ menuentry 'Manual Debian 13 install' {
 }
 EOF
 
-sed -i "s|@@ADMIN_USER@@|$PXE_ADMIN_USER|g" "$TFTP/debian-installer/amd64/grub/grub.cfg"
+sed -i -e "s|@@ADMIN_USER@@|$PXE_ADMIN_USER|g" -e "s|@@HOSTNAME_PREFIX@@|$PXE_HOSTNAME_PREFIX|g" "$TFTP/debian-installer/amd64/grub/grub.cfg"
 
 log "rendering preseed"
 esc() { printf '%s' "$1" | sed -e 's/[\/&|]/\\&/g'; }
@@ -113,6 +126,8 @@ sed -e "s|@@ADMIN_USER@@|$(esc "$PXE_ADMIN_USER")|g" \
     -e "s|@@PXE_IP@@|$PXE_IP|g" \
     "$PRESEED_TPL" > "$WWW/preseed.cfg"
 chmod 644 "$WWW/preseed.cfg"
+# What is served must hold no password, hash, Wi-Fi key or private key.
+bash "$(dirname "$PRESEED_TPL")/validate.sh" "$WWW/preseed.cfg"
 
 # Optional Wi-Fi profile for the installed host (NetworkManager, any wlan).
 rm -f "$WWW/wifi.sh"
@@ -168,6 +183,7 @@ log "configuring dnsmasq"
     echo "dhcp-range=$net.100,$net.200,12h"
     echo "dhcp-option=option:router,$PXE_IP"
     echo "dhcp-option=option:dns-server,1.1.1.1,9.9.9.9"
+    for h in $PXE_HOSTS; do echo "dhcp-host=${h%%=*},${h#*=}"; done
     echo "dhcp-match=set:efi64,option:client-arch,7"
     echo "dhcp-match=set:efi64,option:client-arch,9"
     if [ "$PXE_LOADER" = ipxe ]; then
