@@ -46,7 +46,7 @@ round() {
   for v in '/ root' '/home home' '/var/lib/docker docker' '/var/lib/rancher rancher' '/var/lib/cluster-images images'; do
     is "${v% *} is its own ext4 volume" "$(awk -v m="${v% *}" '$1==m{print $2,$3}' state)" "/dev/mapper/vg0-${v#* } ext4"
   done
-  is "swap is its own volume" "$(awk '$1=="swap"{print $2,$3}' state)" "vg0-swap swap"
+  is "swap is its own volume" "$(awk '$1=="swap" && NF==3{print $2,$3}' state)" "vg0-swap swap"
   is "Docker runs on its volume" "$(awk '$1=="docker" && $2 ~ /^\//{print $2}' state)" /var/lib/docker
   is "the weekly TRIM is on" "$(awk '$1=="trim"{print $2}' state)" enabled
   is "no failed service" "$(awk '$1=="failed"{print $2}' state)" 0

@@ -85,7 +85,7 @@ for v in 'root:/' 'home:/home' 'docker:/var/lib/docker' 'rancher:/var/lib/ranche
   has "$P" "lv_name\{ ${v%%:*} \}.*mountpoint\{ ${v#*:} \}" "${v#*:} has its own volume"
 done
 hasnt "$P" '^ +[0-9]+ [0-9]+ -1 .*lvmok' "every volume has a maximum, so space stays free in the group"
-has   "$P" 'partman-auto-lvm/guided_size string [0-6][0-9]%$' "the volumes are held to part of the drive"
+has   "$P" 'partman-auto-lvm/guided_size string [0-4][0-9]%$' "half the drive stays free for a CI VM, checkpoints and databases"
 has   "$P" 'enable fstrim.timer' "the weekly TRIM is on"
 has   "$P" 'usermod -aG docker ops' "the admin user is in the docker group"
 has   "$P" '/var/lib/systemd/linger/ops' "the admin user lingers (user services start at boot)"

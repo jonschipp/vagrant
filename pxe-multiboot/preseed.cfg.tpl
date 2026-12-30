@@ -42,7 +42,7 @@ d-i partman/early_command string debconf-set partman-auto/disk "@@DISK@@"
 d-i partman-auto/disk string @@DISK@@
 d-i partman-auto/method string lvm
 d-i partman-auto-lvm/new_vg_name string vg0
-d-i partman-auto-lvm/guided_size string 64%
+d-i partman-auto-lvm/guided_size string 46%
 d-i partman-auto-lvm/no_boot boolean true
 d-i partman-lvm/device_remove_lvm boolean true
 d-i partman-lvm/confirm boolean true
@@ -53,8 +53,8 @@ d-i partman-auto/expert_recipe string ci-host :: \
   100000 1000000 -1 ext4 method{ lvm } vg_name{ vg0 } . \
   20000 30000 86000 ext4 $lvmok{ } in_vg{ vg0 } lv_name{ root } method{ format } format{ } use_filesystem{ } filesystem{ ext4 } mountpoint{ / } . \
   4000 8000 34000 linux-swap $lvmok{ } in_vg{ vg0 } lv_name{ swap } method{ swap } format{ } . \
-  10000 60000 322000 ext4 $lvmok{ } in_vg{ vg0 } lv_name{ home } method{ format } format{ } use_filesystem{ } filesystem{ ext4 } mountpoint{ /home } . \
-  30000 100000 644000 ext4 $lvmok{ } in_vg{ vg0 } lv_name{ docker } method{ format } format{ } use_filesystem{ } filesystem{ ext4 } mountpoint{ /var/lib/docker } . \
+  10000 60000 215000 ext4 $lvmok{ } in_vg{ vg0 } lv_name{ home } method{ format } format{ } use_filesystem{ } filesystem{ ext4 } mountpoint{ /home } . \
+  30000 100000 376000 ext4 $lvmok{ } in_vg{ vg0 } lv_name{ docker } method{ format } format{ } use_filesystem{ } filesystem{ ext4 } mountpoint{ /var/lib/docker } . \
   10000 20000 64000 ext4 $lvmok{ } in_vg{ vg0 } lv_name{ rancher } method{ format } format{ } use_filesystem{ } filesystem{ ext4 } mountpoint{ /var/lib/rancher } . \
   20000 30000 129000 ext4 $lvmok{ } in_vg{ vg0 } lv_name{ images } method{ format } format{ } use_filesystem{ } filesystem{ ext4 } mountpoint{ /var/lib/cluster-images } .
 d-i partman-efi/non_efi_system boolean true
