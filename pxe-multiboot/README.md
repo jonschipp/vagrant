@@ -102,5 +102,29 @@ hand-install `actions-runner` on these hosts.
 - `validate.sh`: refuses passwords, hashes, Wi-Fi keys and private keys
 - `usb-stick.sh`: USB boot stick for a machine whose network boot fails
 - `tests/run.sh`: the checks above plus a render in Debian 13 (Docker)
+- `tests/install-vm.sh`: a real unattended install into a throwaway UEFI VM with a blank
+  2 TB disk, on a Linux host with Docker and `/dev/kvm`; checks every volume. `--twice`
+  also reinstalls over the first install. About 10 minutes a round; run it after any
+  change to the disk recipe or the package list.
+
+## Disk layout
+
+One EFI partition, then one LVM volume group (`vg0`). Each kind of writer gets its own
+volume, so a runaway CI job fills Docker's volume and nothing else. On a 2 TB drive:
+
+| Volume | Mounted at | Size | Holds |
+|---|---|---|---|
+| root | `/` | 80 GiB | the OS and its logs |
+| swap | | 32 GiB | |
+| home | `/home` | 300 GiB | the admin user, runner checkouts |
+| docker | `/var/lib/docker` | 600 GiB | job containers, images, caches |
+| rancher | `/var/lib/rancher` | 60 GiB | the cluster and its database |
+| images | `/var/lib/cluster-images` | 120 GiB | a container image mirror |
+
+About a third of the drive stays unallocated, for later volumes and to keep the SSD
+fast. Grow a volume while it is in use: `sudo lvextend -r -L +50G vg0/docker`.
+Smaller drives get the same volumes, scaled down. The free share comes from
+`guided_size` in `preseed.cfg.tpl`: the installer always gives its last volume
+everything that is left of that, whatever maximum the recipe names.
 
 The older Ubuntu 14.04 / BIOS multi-ISO version of this repo is in git history.

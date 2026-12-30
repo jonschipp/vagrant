@@ -78,6 +78,15 @@ has   "$G" 'BOOTIF=01-\$\{net_default_mac\}' "GRUB passes the boot MAC"
 hasnt "$P" '^d-i netcfg/hostname ' "the DHCP hostname is not overridden"
 has   "$P" 'pkgsel/include string .*docker\.io' "Docker is installed"
 for pkg in docker-buildx jq nftables gh; do has "$P" "pkgsel/include string .* $pkg( |$)" "installs $pkg"; done
+has   "$P" 'partman-auto/method string lvm' "the disk uses LVM"
+hasnt "$P" 'choose_recipe select atomic' "no single-volume layout"
+has   "$P" 'partman-lvm/device_remove_lvm boolean true' "a reinstall removes the old LVM volumes"
+for v in 'root:/' 'home:/home' 'docker:/var/lib/docker' 'rancher:/var/lib/rancher' 'images:/var/lib/cluster-images'; do
+  has "$P" "lv_name\{ ${v%%:*} \}.*mountpoint\{ ${v#*:} \}" "${v#*:} has its own volume"
+done
+hasnt "$P" '^ +[0-9]+ [0-9]+ -1 .*lvmok' "every volume has a maximum, so space stays free in the group"
+has   "$P" 'partman-auto-lvm/guided_size string [0-6][0-9]%$' "the volumes are held to part of the drive"
+has   "$P" 'enable fstrim.timer' "the weekly TRIM is on"
 has   "$P" 'usermod -aG docker ops' "the admin user is in the docker group"
 has   "$P" '/var/lib/systemd/linger/ops' "the admin user lingers (user services start at boot)"
 has   "$P" 'PasswordAuthentication no' "ssh is key-only"
