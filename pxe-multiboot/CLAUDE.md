@@ -10,3 +10,4 @@ PXE server VM (Vagrant, box `bento/debian-13`, VirtualBox or vmware_desktop) tha
 - MS-A2 hardware: MT7922 Wi-Fi, X710 / i226-V / RTL8125 NICs; Debian 13 (kernel 6.12) + non-free-firmware. PXE needs wired; Wi-Fi is configured post-install via NetworkManager.
 - Gotcha: the Mac has only Wi-Fi + Thunderbolt ports, so a wired adapter is needed to bridge the VM.
 - Public repo: no password, hash, Wi-Fi key or private key ever (`validate.sh`). Run `tests/run.sh` before pushing.
+- Disk layout is LVM (README "Disk layout"). The recipe's last volume takes all that is left of `partman-auto-lvm/guided_size`, whatever its maximum, so that percentage is what keeps space free. After any change to it run `tests/install-vm.sh --twice` on a Linux box with KVM: it installs for real, then reinstalls over the first.

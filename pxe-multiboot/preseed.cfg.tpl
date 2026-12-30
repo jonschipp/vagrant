@@ -32,11 +32,31 @@ d-i clock-setup/utc boolean true
 d-i time/zone string America/New_York
 d-i clock-setup/ntp boolean true
 
-# Disk: WIPES @@DISK@@ and uses the whole disk (UEFI/GPT, single root + EFI)
+# Disk: WIPES @@DISK@@ and uses the whole disk (UEFI/GPT): an EFI partition, and one
+# LVM volume group (vg0) for everything else. One volume per kind of writer, so a
+# runaway CI job fills only Docker's volume and cannot stop the OS or the cluster's
+# database. Sizes are "min priority max" in MB. The installer hands out only
+# guided_size of the group (its last volume takes all that is left of that, whatever
+# its max says); the rest stays free for later volumes (grow one: lvextend -r).
 d-i partman/early_command string debconf-set partman-auto/disk "@@DISK@@"
 d-i partman-auto/disk string @@DISK@@
-d-i partman-auto/method string regular
-d-i partman-auto/choose_recipe select atomic
+d-i partman-auto/method string lvm
+d-i partman-auto-lvm/new_vg_name string vg0
+d-i partman-auto-lvm/guided_size string 64%
+d-i partman-auto-lvm/no_boot boolean true
+d-i partman-lvm/device_remove_lvm boolean true
+d-i partman-lvm/confirm boolean true
+d-i partman-lvm/confirm_nooverwrite boolean true
+d-i partman-auto/choose_recipe select ci-host
+d-i partman-auto/expert_recipe string ci-host :: \
+  1024 1024 1024 free $iflabel{ gpt } $reusemethod{ } method{ efi } format{ } . \
+  100000 1000000 -1 ext4 method{ lvm } vg_name{ vg0 } . \
+  20000 30000 86000 ext4 $lvmok{ } in_vg{ vg0 } lv_name{ root } method{ format } format{ } use_filesystem{ } filesystem{ ext4 } mountpoint{ / } . \
+  4000 8000 34000 linux-swap $lvmok{ } in_vg{ vg0 } lv_name{ swap } method{ swap } format{ } . \
+  10000 60000 322000 ext4 $lvmok{ } in_vg{ vg0 } lv_name{ home } method{ format } format{ } use_filesystem{ } filesystem{ ext4 } mountpoint{ /home } . \
+  30000 100000 644000 ext4 $lvmok{ } in_vg{ vg0 } lv_name{ docker } method{ format } format{ } use_filesystem{ } filesystem{ ext4 } mountpoint{ /var/lib/docker } . \
+  10000 20000 64000 ext4 $lvmok{ } in_vg{ vg0 } lv_name{ rancher } method{ format } format{ } use_filesystem{ } filesystem{ ext4 } mountpoint{ /var/lib/rancher } . \
+  20000 30000 129000 ext4 $lvmok{ } in_vg{ vg0 } lv_name{ images } method{ format } format{ } use_filesystem{ } filesystem{ ext4 } mountpoint{ /var/lib/cluster-images } .
 d-i partman-efi/non_efi_system boolean true
 d-i partman-partitioning/confirm_write_new_label boolean true
 d-i partman/choose_partition select finish
@@ -48,7 +68,7 @@ d-i partman-basicfilesystems/no_swap boolean false
 # MS-A2's MediaTek MT7922 Wi-Fi and Realtek RTL8125 NIC. Docker (Debian's), buildx,
 # jq, nftables and gh are what a CI runner host needs before its own installer runs.
 tasksel tasksel/first multiselect standard, ssh-server
-d-i pkgsel/include string sudo curl git ca-certificates wpasupplicant network-manager firmware-mediatek firmware-realtek firmware-amd-graphics amd64-microcode docker.io docker-buildx jq nftables gh
+d-i pkgsel/include string sudo curl git ca-certificates wpasupplicant network-manager firmware-mediatek firmware-realtek firmware-amd-graphics amd64-microcode docker.io docker-buildx jq nftables gh lvm2
 d-i pkgsel/upgrade select full-upgrade
 d-i pkgsel/update-policy select unattended-upgrades
 popularity-contest popularity-contest/participate boolean false
@@ -74,6 +94,7 @@ d-i preseed/late_command string \
   chmod 440 /target/etc/sudoers.d/90-@@ADMIN_USER@@ ; \
   printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\n' > /target/etc/ssh/sshd_config.d/10-key-only.conf ; \
   in-target usermod -aG docker @@ADMIN_USER@@ ; \
+  in-target systemctl enable fstrim.timer ; \
   mkdir -p /target/var/lib/systemd/linger ; touch /target/var/lib/systemd/linger/@@ADMIN_USER@@ ; \
   if [ "$(cat /target/etc/hostname)" = "@@HOSTNAME_PREFIX@@" ]; then \
     mac=$(cat /sys/class/net/$(ip -o route show default | sed 's/.* dev \([^ ]*\).*/\1/' | head -n1)/address | tr -d : | tail -c 5) ; \
