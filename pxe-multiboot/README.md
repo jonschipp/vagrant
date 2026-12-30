@@ -116,13 +116,14 @@ volume, so a runaway CI job fills Docker's volume and nothing else. On a 2 TB dr
 |---|---|---|---|
 | root | `/` | 80 GiB | the OS and its logs |
 | swap | | 32 GiB | |
-| home | `/home` | 300 GiB | the admin user, runner checkouts |
-| docker | `/var/lib/docker` | 600 GiB | job containers, images, caches |
+| home | `/home` | 200 GiB | the admin user, runner checkouts |
+| docker | `/var/lib/docker` | 350 GiB | job containers, images, caches |
 | rancher | `/var/lib/rancher` | 60 GiB | the cluster and its database |
 | images | `/var/lib/cluster-images` | 120 GiB | a container image mirror |
 
-About a third of the drive stays unallocated, for later volumes and to keep the SSD
-fast. Grow a volume while it is in use: `sudo lvextend -r -L +50G vg0/docker`.
+About half of the drive (1 TB) stays unallocated: for a CI virtual machine's disk (about
+400 GiB), job checkpoints, databases, and at least 10% never used, to keep the SSD fast.
+Sizes start small on purpose: growing is one command, shrinking means unmounting. Grow a volume while it is in use: `sudo lvextend -r -L +50G vg0/docker`.
 Smaller drives get the same volumes, scaled down. The free share comes from
 `guided_size` in `preseed.cfg.tpl`: the installer always gives its last volume
 everything that is left of that, whatever maximum the recipe names.
