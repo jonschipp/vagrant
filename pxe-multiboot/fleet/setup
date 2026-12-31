@@ -21,11 +21,19 @@ touch /var/lib/systemd/linger/ci
 for user in ctk-enrol agent; do
     id "$user" >/dev/null 2>&1 || useradd -m -s /bin/bash "$user"
     usermod -p '*' "$user"
-    home=$(getent passwd "$user" | cut -d: -f6)
-    chmod 700 "$home"
-    install -d -m 700 -o "$user" -g "$user" "$home/.ssh"
-    install -m 600 -o "$user" -g "$user" "$here/$user.pub" "$home/.ssh/authorized_keys"
+    chmod 700 "$(getent passwd "$user" | cut -d: -f6)"
+    # Where only root writes, so a session cannot add a key or lock itself out.
+    install -d -m 755 /etc/ssh/ctk-keys
+    install -m 644 "$here/$user.pub" "/etc/ssh/ctk-keys/$user"
 done
+cat > /etc/ssh/sshd_config.d/20-ctk-logins.conf <<'CONF'
+Match User ctk-enrol,agent
+    AuthorizedKeysFile /etc/ssh/ctk-keys/%u
+    AuthenticationMethods publickey
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+Match all
+CONF
 printf 'ctk-enrol ALL=(ALL) NOPASSWD:ALL\n' > /etc/sudoers.d/90-ctk-enrol
 chmod 440 /etc/sudoers.d/90-ctk-enrol
 printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\nDenyUsers ci\n' \

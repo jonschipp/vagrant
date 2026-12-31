@@ -283,6 +283,9 @@ as() {  # key user command...
 check "the enrolment key opens ctk-enrol, with sudo" as enrol ctk-enrol sudo -n true
 check "the agents' key opens agent" as agent agent true
 deny "and agent cannot sudo" as agent agent sudo -n true
+same "login keys are root's" "$(stat -c '%U %a' /etc/ssh/ctk-keys/agent)" "root 644"
+as agent agent 'mkdir -p ~/.ssh; cat > ~/.ssh/authorized_keys' < enrol.pub
+deny "a key an agent adds in its home opens nothing" as enrol agent true
 deny "the agents' key does not open ctk-enrol" as agent ctk-enrol true
 deny "the enrolment key does not open agent" as enrol agent true
 deny "no key opens ci" as enrol ci true
