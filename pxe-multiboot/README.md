@@ -91,7 +91,7 @@ everything above works as before.
 
 ```
 PXE_FLEET=1 PXE_FLEET_OUT=~/fleet-set \
-  PXE_ENROL_KEY="$(cat enrol.pub)" PXE_AGENT_KEY="$(cat agent.pub)" ./provision.sh
+  PXE_ENROL_KEY="$(cat enrol.pub)" PXE_AGENT_KEY="$(cat agent.pub)" bash provision.sh
 ```
 
 | Setting | Meaning | Default |
