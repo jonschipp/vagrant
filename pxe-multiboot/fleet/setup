@@ -1,0 +1,38 @@
+#!/bin/sh
+# Makes a freshly installed Debian a fleet CI box. The installer's late_command
+# runs it once, in the new system, from a folder holding the other first-boot
+# files. Safe to run again.
+#   setup http://<server>:8480
+set -eu
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+server=${1:?server URL}
+server=${server#http://}
+server=${server%%/*}
+server=${server%%:*}
+case $server in ''|-*|*[!A-Za-z0-9.-]*) echo "setup: bad server name" >&2; exit 1 ;; esac
+umask 022
+
+# ci runs the runners: docker, linger, no login key, no sudo of its own.
+usermod -G docker ci
+mkdir -p /var/lib/systemd/linger
+touch /var/lib/systemd/linger/ci
+
+# ctk-enrol is the enrolment service's way in (sudo); agent can only look.
+for user in ctk-enrol agent; do
+    id "$user" >/dev/null 2>&1 || useradd -m -s /bin/bash "$user"
+    usermod -p '*' "$user"
+    home=$(getent passwd "$user" | cut -d: -f6)
+    chmod 700 "$home"
+    install -d -m 700 -o "$user" -g "$user" "$home/.ssh"
+    install -m 600 -o "$user" -g "$user" "$here/$user.pub" "$home/.ssh/authorized_keys"
+done
+printf 'ctk-enrol ALL=(ALL) NOPASSWD:ALL\n' > /etc/sudoers.d/90-ctk-enrol
+chmod 440 /etc/sudoers.d/90-ctk-enrol
+printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\nDenyUsers ci\n' \
+    > /etc/ssh/sshd_config.d/10-key-only.conf
+
+install -d -m 755 /etc/ctk-fleet /usr/local/sbin
+echo "$server" > /etc/ctk-fleet/announce-server
+install -m 755 "$here/ctk-announce" /usr/local/sbin/ctk-announce
+install -m 644 "$here/ctk-announce.service" /etc/systemd/system/ctk-announce.service
+systemctl enable ctk-announce.service fstrim.timer

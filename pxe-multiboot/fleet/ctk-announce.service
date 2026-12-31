@@ -1,0 +1,13 @@
+[Unit]
+Description=Show this CI machine's code and announce it until it is enrolled
+After=network.target ssh.service getty@tty1.service
+ConditionPathExists=!/etc/ctk-fleet/enrolled
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/local/sbin/ctk-announce
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

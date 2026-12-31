@@ -82,6 +82,73 @@ repo, run from the operator's laptop) does the rest: pinned checkout, secrets,
 the runner installer, a burn-in run, a reboot proof and the shared labels. Never
 hand-install `actions-runner` on these hosts.
 
+## Fleet boot set (`PXE_FLEET=1`)
+
+For a CI fleet where another server serves the boot files and enrols the machines.
+It renders a folder of static files and does nothing else: no VM, no dnsmasq, no
+nginx, nothing installed on the machine that renders. Without `PXE_FLEET=1`,
+everything above works as before.
+
+```
+PXE_FLEET=1 PXE_FLEET_OUT=~/fleet-set \
+  PXE_ENROL_KEY="$(cat enrol.pub)" PXE_AGENT_KEY="$(cat agent.pub)" ./provision.sh
+```
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `PXE_FLEET_OUT` | folder to render into; new or empty | required |
+| `PXE_ENROL_KEY` | public key of the enrolment service (`ctk-enrol`) | required |
+| `PXE_AGENT_KEY` | public key of the agents (`agent`), not the same key | required |
+| `PXE_DISK` | disk that gets erased | `/dev/nvme0n1` |
+| `PXE_HOSTNAME_PREFIX` | host name before the MAC suffix | `ci-runner` |
+| `PXE_FLEET_CACHE` | downloads, about 500 MB | `~/.cache/pxe-fleet` |
+
+It needs `curl`, `tar`, and `dpkg-deb` or `ar`. Serve the folder as it is at
+`http://<server>:8480/`:
+
+| Path | What it is |
+|---|---|
+| `/ipxe.efi` | Debian's iPXE (unsigned: Secure Boot off) |
+| `/boot.ipxe` | asks for a key, then starts the installer |
+| `/preseed.cfg` | the unattended install answers |
+| `/d-i/linux`, `/d-i/initrd.gz`, `/d-i/firmware.cpio.gz` | Debian's network installer and firmware |
+| `/first-boot/setup` | creates the accounts, installs the announcer |
+| `/first-boot/ctk-enrol.pub`, `/first-boot/agent.pub` | the two public keys |
+| `/first-boot/ctk-announce`, `/first-boot/ctk-announce.service` | code on the screen and announcement |
+
+**No file holds an address.** `boot.ipxe` uses iPXE's `${cwduri}` (the folder it was
+loaded from), the installer gets `url=` on the kernel command line, and the installed
+box keeps the server name from that in `/etc/ctk-fleet/announce-server`.
+
+**One digest approves the set.** The same inputs give the same bytes, and the render
+ends with `boot_sha256`: the SHA-256 of the lines `<sha256>  <path>` sorted by path.
+Debian's netboot, firmware and iPXE downloads are pinned in `fleet/inputs`. The pinned
+installer kernel stops finding its modules when the mirror moves to a newer kernel:
+refresh the pins, render again and approve the new digest.
+
+**Booting a box.** Secure Boot off. Either have DHCP name
+`http://<server>:8480/boot.ipxe` to iPXE, or make a stick with
+`./usb-stick.sh /Volumes/PXE <server IPv4>:8480`. Then:
+
+1. The screen says `Press I to erase this disk and install a CI machine`. A lowercase
+   `i` installs. Any other key, or 60 seconds of nothing, erases nothing and boots the
+   next device.
+2. After the install the box reboots and shows its code on the main console:
+   `Code: ABCD-EFGH-IJKL`, the start of the SHA-256 of its ssh host key in base32.
+   Type it on the CI machines page.
+3. Every 15 seconds it POSTs a signed announcement to `http://<server>:8480/announce`
+   until `/etc/ctk-fleet/enrolled` exists, then clears the message and disables itself.
+   The answer is only a status code.
+
+The announcement is `{"body": "<JSON text>", "sig": "<signature>"}`. `body` holds
+`v`, `host_key`, `boot_id`, `threads`, `mem_gib`, `disk_gib`, `macs` and `address`;
+`sig` is `ssh-keygen -Y sign -n ctk-ci-announce` over exactly those bytes with the
+box's host key.
+
+**Accounts.** `ci` runs the runners (docker group, lingering, no ssh login). `ctk-enrol`
+has sudo without a password and only the enrolment key. `agent` has no docker and no
+sudo, and only the agents' key. Password and root logins are off.
+
 ## Security notes
 
 - This repo is public: it must never hold a password, a password hash, a Wi-Fi key or a
@@ -93,6 +160,10 @@ hand-install `actions-runner` on these hosts.
 - The preseed (contains your public key and, if set, the Wi-Fi PSK via `/wifi.sh`) is served over plain HTTP to anyone on the LAN while the VM runs. Run `vagrant halt` when done, and use a throwaway Wi-Fi password or add Wi-Fi by hand after install.
 - The install **erases `PXE_DISK` on every machine that boots the menu entry**, with a 5 second delay and no confirmation. Halt the server when not provisioning.
 - The admin user has no password at install; SSH is key-only. Set one afterwards (`sudo passwd <user>`) if you want console logins.
+- The fleet set holds two public keys and no secret. A box fetches it over plain HTTP and
+  does not check what it got: `boot_sha256` tells the server what it serves, not the box
+  what it received. Install only on a network where nobody can answer as the server.
+  Debian's packages are still checked by apt.
 
 ## Layout
 
@@ -101,11 +172,16 @@ hand-install `actions-runner` on these hosts.
 - `preseed.cfg.tpl`: the unattended install answers
 - `validate.sh`: refuses passwords, hashes, Wi-Fi keys and private keys
 - `usb-stick.sh`: USB boot stick for a machine whose network boot fails
-- `tests/run.sh`: the checks above plus a render in Debian 13 (Docker)
+- `fleet-render.sh`, `fleet/`: the fleet boot set (`PXE_FLEET=1`); `fleet/inputs` pins
+  the downloads
+- `tests/run.sh`: the checks above plus a render in Debian 13 (Docker). `tests/run.sh fleet`
+  runs only the fleet checks (`tests/fleet.sh`, with `tests/receiver.py` as the server)
 - `tests/install-vm.sh`: a real unattended install into a throwaway UEFI VM with a blank
   2 TB disk, on a Linux host with Docker and `/dev/kvm`; checks every volume. `--twice`
   also reinstalls over the first install. About 10 minutes a round; run it after any
-  change to the disk recipe or the package list.
+  change to the disk recipe or the package list. `--fleet` boots the fleet set through
+  iPXE: the key prompt, the install, the code on the console, the announcement and the
+  three accounts.
 
 ## Disk layout
 

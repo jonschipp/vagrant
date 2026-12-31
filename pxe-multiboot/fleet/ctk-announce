@@ -1,0 +1,161 @@
+#!/bin/sh
+# Shows this machine's code on the main console and announces the machine until
+# it is enrolled. The server's answer is only a status: nothing it sends is
+# followed, run or shown.
+#   ctk-announce             run (the systemd unit)
+#   ctk-announce code FILE   print the code of an ssh-ed25519 public key file
+set -u
+FLEET=${CTK_FLEET_DIR:-/etc/ctk-fleet}
+HOST_KEY=${CTK_HOST_KEY:-/etc/ssh/ssh_host_ed25519_key.pub}
+CONSOLE=${CTK_CONSOLE:-/dev/tty1}
+INTERVAL=${CTK_INTERVAL:-15}
+ESC=$(printf '\033')
+
+# First 12 characters of base32(SHA-256(key blob)), as ABCD-EFGH-IJKL.
+code_of() {
+    type='' blob=''
+    read -r type blob _ 2>/dev/null < "$1"
+    [ "$type" = ssh-ed25519 ] || return 1
+    case $blob in ''|*[!A-Za-z0-9+/=]*) return 1 ;; esac
+    printf %s "$blob" | base64 -d | openssl dgst -sha256 -binary | base32 | cut -c1-12 |
+        sed 's/^\(....\)\(....\)\(....\)$/\1-\2-\3/'
+}
+
+# 5x5 block letters for the base32 alphabet.
+glyph() {
+    case $1 in
+        A) echo '.###. #...# ##### #...# #...#' ;;  B) echo '####. #...# ####. #...# ####.' ;;
+        C) echo '.#### #.... #.... #.... .####' ;;  D) echo '####. #...# #...# #...# ####.' ;;
+        E) echo '##### #.... ####. #.... #####' ;;  F) echo '##### #.... ####. #.... #....' ;;
+        G) echo '.#### #.... #..## #...# .####' ;;  H) echo '#...# #...# ##### #...# #...#' ;;
+        I) echo '##### ..#.. ..#.. ..#.. #####' ;;  J) echo '..### ...#. ...#. #..#. .##..' ;;
+        K) echo '#...# #..#. ###.. #..#. #...#' ;;  L) echo '#.... #.... #.... #.... #####' ;;
+        M) echo '#...# ##.## #.#.# #...# #...#' ;;  N) echo '#...# ##..# #.#.# #..## #...#' ;;
+        O) echo '.###. #...# #...# #...# .###.' ;;  P) echo '####. #...# ####. #.... #....' ;;
+        Q) echo '.###. #...# #.#.# #..#. .##.#' ;;  R) echo '####. #...# ####. #..#. #...#' ;;
+        S) echo '.#### #.... .###. ....# ####.' ;;  T) echo '##### ..#.. ..#.. ..#.. ..#..' ;;
+        U) echo '#...# #...# #...# #...# .###.' ;;  V) echo '#...# #...# #...# .#.#. ..#..' ;;
+        W) echo '#...# #...# #.#.# ##.## #...#' ;;  X) echo '#...# .#.#. ..#.. .#.#. #...#' ;;
+        Y) echo '#...# .#.#. ..#.. ..#.. ..#..' ;;  Z) echo '##### ...#. ..#.. .#... #####' ;;
+        2) echo '.###. #...# ..##. .#... #####' ;;  3) echo '####. ....# .###. ....# ####.' ;;
+        4) echo '#..#. #..#. ##### ...#. ...#.' ;;  5) echo '##### #.... ####. ....# ####.' ;;
+        6) echo '.###. #.... ####. #...# .###.' ;;  7) echo '##### ....# ...#. ..#.. ..#..' ;;
+    esac
+}
+
+# One 4-character group, five lines high, two columns a pixel, reverse video.
+big() {
+    letters=$(printf %s "$1" | sed 's/./& /g')
+    for row in 1 2 3 4 5; do
+        line=
+        for letter in $letters; do
+            line="$line$(glyph "$letter" | cut -d' ' -f"$row")    "
+        done
+        printf '      %s' "${line%    }" | sed "s/#/${ESC}[7m  ${ESC}[0m/g; s/\./  /g"
+        printf '%s[K\n' "$ESC"
+    done
+}
+
+# Redrawn over whatever scrolled onto the screen, in at most 25 lines of 79.
+screen() {
+    printf '%s[H' "$ESC"
+    printf '%s[K\n' "$ESC"
+    if [ -n "$code" ]; then
+        for group in $(echo "$code" | tr - ' '); do
+            big "$group"
+            printf '%s[K\n' "$ESC"
+        done
+        printf '      Code: %s%s[K\n' "$code" "$ESC"
+        printf '      Type this code on the CI machines page to set this machine up.%s[K\n' "$ESC"
+    else
+        printf '      Waiting for this machine'\''s ssh host key.%s[K\n' "$ESC"
+    fi
+    printf '      (%s)%s[K\n%s[J' "$status" "$ESC" "$ESC"
+}
+draw() { screen > "$CONSOLE" 2>/dev/null || :; }
+
+# What the contract wants to know about the hardware.
+disk_gib() {
+    most=1
+    for disk in /sys/block/*; do
+        [ -e "$disk/device" ] && [ "$(cat "$disk/removable")" = 0 ] || continue
+        gib=$(($(cat "$disk/size") / 2097152))
+        [ "$gib" -gt "$most" ] && most=$gib
+    done
+    echo "$most"
+}
+mem_gib() {
+    kib=$(sed -n 's/^MemTotal: *\([0-9]*\) kB$/\1/p' /proc/meminfo)
+    gib=$(((kib + 524288) / 1048576))
+    [ "$gib" -ge 1 ] || gib=1
+    echo "$gib"
+}
+# Up to 8 MACs as a JSON list body: the route's card, the default's, then real cards.
+macs() {
+    {
+        for card in "$1" $(ip -4 route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p'); do
+            cat "/sys/class/net/$card/address"
+        done
+        for card in /sys/class/net/*; do
+            [ -e "$card/device" ] && cat "$card/address"
+        done
+    } 2>/dev/null | grep -xE '([0-9a-f]{2}:){5}[0-9a-f]{2}' | grep -vxE '(00:){5}00' |
+        awk '!seen[$0]++' | head -n 8 | sed 's/.*/"&"/' | paste -sd, -
+}
+
+# One announcement, signed with the host key so nobody else can speak for this
+# box. The address is looked up every time: it can change under us.
+announce() {
+    server=$(cat "$FLEET/announce-server" 2>/dev/null)
+    case $server in ''|-*|*[!A-Za-z0-9.-]*) status='no usable server name'; return ;; esac
+    case $server in
+        *[!0-9.]*) ip=$(getent ahostsv4 "$server" | awk 'NR == 1 { print $1 }') ;;
+        *) ip=$server ;;
+    esac
+    route=$([ -n "$ip" ] && ip -4 route get "$ip" 2>/dev/null | head -n 1)
+    address=$(printf '%s\n' "$route" | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+    if [ -z "$code" ] || [ -z "$address" ]; then status='waiting for the network'; return; fi
+    type='' blob=''
+    read -r type blob _ < "$HOST_KEY"
+    body=$(printf '{"v":1,"host_key":"ssh-ed25519 %s","boot_id":"%s","threads":%d,"mem_gib":%d,"disk_gib":%d,"macs":[%s],"address":"%s"}' \
+        "$blob" "$(cat /proc/sys/kernel/random/boot_id)" "$(nproc --all)" "$(mem_gib)" "$(disk_gib)" \
+        "$(macs "$(printf '%s\n' "$route" | sed -n 's/.* dev \([^ ]*\).*/\1/p')")" "$address")
+    sig=$(printf %s "$body" | ssh-keygen -q -Y sign -f "${HOST_KEY%.pub}" -n ctk-ci-announce 2>/dev/null) ||
+        { status='cannot sign with the host key'; return; }
+    answer=$(printf '{"body":"%s","sig":"%s"}' "$(printf %s "$body" | sed 's/"/\\"/g')" \
+        "$(printf '%s\n' "$sig" | awk 'BEGIN { ORS = "\\n" } { print }')" |
+        curl -q -s -o /dev/null -w '%{http_code}' --ipv4 --max-redirs 0 --proto =http --noproxy '*' \
+            --connect-timeout 4 --max-time 5 -A ctk-announce -H 'Content-Type: application/json' \
+            -H 'Expect:' --data-binary @- "http://$ip:8480/announce")
+    case $answer in
+        204) status='announced' ;;
+        000) status='cannot reach the server yet' ;;
+        *) status="the server refused the announcement: $answer" ;;
+    esac
+}
+
+if [ "${1:-}" = code ]; then
+    code_of "${2:?public key file}"
+    exit
+fi
+
+code=$(code_of "$HOST_KEY")
+status='starting'
+last=
+step=5
+[ "$INTERVAL" -lt "$step" ] && step=$INTERVAL
+# A real console: no blanking, or the code is gone when someone looks.
+[ -c "$CONSOLE" ] && printf '%s[9;0]%s[14;0]%s[13]%s[2J' "$ESC" "$ESC" "$ESC" "$ESC" > "$CONSOLE"
+while [ ! -e "$FLEET/enrolled" ]; do
+    [ -n "$code" ] || code=$(code_of "$HOST_KEY")
+    draw
+    now=$(cut -d. -f1 /proc/uptime)
+    if [ -z "$last" ] || [ $((now - last)) -ge "$INTERVAL" ]; then
+        last=$now
+        announce
+        draw
+    fi
+    sleep "$step"
+done
+printf '%s[H%s[2J' "$ESC" "$ESC" > "$CONSOLE" 2>/dev/null
+systemctl disable ctk-announce.service
