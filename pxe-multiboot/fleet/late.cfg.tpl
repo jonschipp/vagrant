@@ -1,6 +1,7 @@
 # Post-install (fleet): fetch the first-boot files from the server this machine
 # installed from (the kernel line's url=, so no address is written here) and run
-# setup in the new system. Any failure stops the install.
+# setup in the new system. A failure shows an error; after Enter the installer goes on, and
+# the box starts with no code on its screen: install it again.
 d-i preseed/late_command string \
   set -e ; \
   for a in $(cat /proc/cmdline); do case $a in url=*) u=${a#url=} ;; esac ; done ; \

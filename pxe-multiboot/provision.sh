@@ -6,7 +6,7 @@ set -euo pipefail
 # PXE_FLEET=1: render a static boot set for a CI fleet instead (nothing is
 # installed or served here).
 if [ "${PXE_FLEET:-0}" = 1 ]; then exec bash "$(dirname "${BASH_SOURCE[0]}")/fleet-render.sh"; fi
-: "${PXE_SSH_KEY:?}""${PXE_ADMIN_USER:=admin}" "${PXE_DISK:=/dev/nvme0n1}"
+: "${PXE_SSH_KEY:?}" "${PXE_ADMIN_USER:=admin}" "${PXE_DISK:=/dev/nvme0n1}"
 : "${PXE_HOSTNAME_PREFIX:=ci-runner}" "${PXE_DHCP_MODE:=proxy}" "${PXE_LOADER:=grub}"
 : "${PXE_WIFI_SSID:=}" "${PXE_WIFI_PSK:=}" "${PXE_HOSTS:=}"
 # Only a public key goes on the hosts; a private key here is a mistake.

@@ -75,9 +75,9 @@ esc() { printf '%s' "$1" | sed -e 's/[\/&|]/\\&/g'; }
 fill() { sed -e "s|@@HOSTNAME_PREFIX@@|$prefix|g" -e "s|@@DISK@@|$(esc "$disk")|g" -e "s|@@ADMIN_USER@@|ci|g"; }
 fill < "$here/fleet/boot.ipxe.tpl" > "$set_dir/boot.ipxe"
 # The normal preseed (same disk layout and packages), with python3 for the enrolment
-# kit and the fleet's post-install.
-{ sed -e '/^# Post-install/,$d' -e 's|^d-i pkgsel/include string |&python3 |' "$here/preseed.cfg.tpl"
-  cat "$here/fleet/late.cfg.tpl"; } | fill > "$set_dir/preseed.cfg"
+# kit, the one-disk check and the fleet's post-install.
+{ sed -e '/^# Post-install/,$d' -e '/^d-i partman\/early_command /d' -e 's|^d-i pkgsel/include string |&python3 |' "$here/preseed.cfg.tpl"
+  cat "$here/fleet/early.cfg.tpl" "$here/fleet/late.cfg.tpl"; } | fill > "$set_dir/preseed.cfg"
 cp "$here/fleet/setup" "$here/fleet/ctk-announce" "$here/fleet/ctk-announce.service" "$set_dir/first-boot/"
 printf '%s\n' "$enrol" > "$set_dir/first-boot/ctk-enrol.pub"
 printf '%s\n' "$agent" > "$set_dir/first-boot/agent.pub"

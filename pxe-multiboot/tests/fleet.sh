@@ -83,7 +83,7 @@ done
 # --- the boot menu --------------------------------------------------------
 B=/t/a/boot.ipxe
 check "one key press is asked for, 60 s, else the next boot device" grep -qxF \
-  'prompt --key i --timeout 60000 Press I to erase this disk and install a CI machine || goto next_device' "$B"
+  'prompt --key i --timeout 60000 Press I to ERASE /dev/nvme0n1 in this machine and install a CI machine || goto next_device' "$B"
 same "no key press boots from disk" "$(sed -n '/^:next_device$/,$p' "$B" | tr '\n' ' ')" ":next_device exit 1 "
 same "nothing loads before the key press" \
   "$(sed -n '1,/^prompt /p' "$B" | grep -cE '^(kernel|initrd|boot|chain)')" 0
@@ -101,9 +101,30 @@ deny "no wifi, login key or placeholder in the fleet preseed" grep -qE '^[^#].*(
 for p in sudo git python3; do
   check "the fleet preseed installs $p" grep -qE "^d-i pkgsel/include string (.* )?$p( |\$)" "$P"
 done
-partman() { sed -n '/^d-i partman\/early_command/,/^d-i partman-basicfilesystems\/no_swap/p' "$1"; }
+partman() { sed -n '/^d-i partman-auto\/disk/,/^d-i partman-basicfilesystems\/no_swap/p' "$1"; }
 same "the disk layout is the normal one" "$(partman "$P")" \
   "$(partman /t/src/preseed.cfg.tpl | sed 's|@@DISK@@|/dev/nvme0n1|g')"
+
+# --- one disk, or nothing is erased ---------------------------------------
+same "one disk check, and it is the fleet's" "$(grep -c '^d-i partman/early_command ' "$P")" 1
+sed -n '/^d-i partman\/early_command string/,/debconf-set/p' "$P" \
+  | sed -e '1s/^d-i partman\/early_command string *//' -e ':a' -e '/\\$/{N;s/\\\n//;ta' -e '}' \
+  | sed -e 's|/sys/block|/t/block|g' -e 's|/dev/tty1|/t/tty1|g' -e 's|"/dev/nvme0n1" \]|"/t/nvme0n1" ]|' > early.sh
+printf '#!/bin/sh\necho "$*" > /t/chosen\n' > stubs/debconf-set
+chmod +x stubs/debconf-set
+mknod /t/nvme0n1 b 7 0 2>/dev/null || cp -a /dev/loop0 /t/nvme0n1
+disk() {  # name removable size [hidden]
+  mkdir -p "block/$1/device"; echo "$2" > "block/$1/removable"; echo "$3" > "block/$1/size"; [ -z "${4:-}" ] || echo "$4" > "block/$1/hidden"
+}
+chosen() { rm -f chosen tty1; PATH=/t/stubs:$PATH timeout 2 sh early.sh; test -e chosen; }
+rm -rf block; disk nvme0n1 0 2000000; disk sda 1 60000; disk nvme0c0n1 0 2000000 1; disk sdb 0 0; mkdir -p block/loop0
+check "one disk beside a stick, an empty reader and a second path: it is used" chosen
+same "by name" "$(cat chosen)" "partman-auto/disk /dev/nvme0n1"
+disk nvme1n1 0 4000000
+deny "with two disks nothing is chosen" chosen
+check "and the screen says so" grep -q 'NOTHING WAS ERASED.*one fixed disk, /dev/nvme0n1' tty1
+rm -rf block; disk sda 0 2000000; rm -f /t/nvme0n1
+deny "with one disk of another name nothing is chosen" chosen
 
 # --- refusals -------------------------------------------------------------
 refused() {  # description VAR=value...
@@ -212,6 +233,11 @@ for name, good in (
 EOF
 cat facts.txt
 same "the body describes this machine" "$(grep -c '^ok ' facts.txt)" 7
+cp hostkey hostkey.was; cp hostkey.pub hostkey.pub.was
+ssh-keygen -q -t ed25519 -N '' -C 'root@box' -f newkey; cp newkey hostkey; cp newkey.pub hostkey.pub
+check "a changed host key changes the code on the screen" until_ok grep -qF "Code: $(sh "$announce" code newkey.pub)" console
+cp hostkey.was hostkey; cp hostkey.pub.was hostkey.pub
+check "and back" until_ok grep -qF "Code: $code" console
 touch fleet/enrolled
 if until_ok sh -c "! kill -0 $pid 2>/dev/null"; then
   wait "$pid"; same "it exits once enrolled" $? 0
@@ -241,6 +267,9 @@ U=/t/src/fleet/ctk-announce.service
 check "it starts after the network and ssh" grep -qE '^After=.*network\.target.*ssh\.service' "$U"
 deny "it does not wait for the network to be online" grep -qE '^[A-Za-z]+=.*network-online' "$U"
 check "it never starts on an enrolled machine" grep -qxF 'ConditionPathExists=!/etc/ctk-fleet/enrolled' "$U"
+check "it runs the program setup installs" grep -qxF 'ExecStart=/usr/local/sbin/ctk-announce' "$U"
+check "it is started again after a fault, for ever" sh -c "grep -qxF Restart=on-failure $U && grep -qxF StartLimitIntervalSec=0 $U"
+check "a server that never answers cannot hold it up" grep -qF -- '--connect-timeout 4 --max-time 5' "$announce"
 check "it starts at boot" grep -qxF 'WantedBy=multi-user.target' "$U"
 
 # --- the accounts ---------------------------------------------------------

@@ -147,7 +147,7 @@ step=5
 # A real console: no blanking, or the code is gone when someone looks.
 [ -c "$CONSOLE" ] && printf '%s[9;0]%s[14;0]%s[13]%s[2J' "$ESC" "$ESC" "$ESC" "$ESC" > "$CONSOLE"
 while [ ! -e "$FLEET/enrolled" ]; do
-    [ -n "$code" ] || code=$(code_of "$HOST_KEY")
+    code=$(code_of "$HOST_KEY")         # every time: the key it announces is the one on disk now
     draw
     now=$(cut -d. -f1 /proc/uptime)
     if [ -z "$last" ] || [ $((now - last)) -ge "$INTERVAL" ]; then

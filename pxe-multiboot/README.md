@@ -87,7 +87,8 @@ hand-install `actions-runner` on these hosts.
 For a CI fleet where another server serves the boot files and enrols the machines.
 It renders a folder of static files and does nothing else: no VM, no dnsmasq, no
 nginx, nothing installed on the machine that renders. Without `PXE_FLEET=1`,
-everything above works as before.
+everything above works as before. The server that answers the boxes, and its "CI
+machines page", are not in this repo: you bring your own.
 
 ```
 PXE_FLEET=1 PXE_FLEET_OUT=~/fleet-set \
@@ -103,7 +104,7 @@ PXE_FLEET=1 PXE_FLEET_OUT=~/fleet-set \
 | `PXE_HOSTNAME_PREFIX` | host name before the MAC suffix | `ci-runner` |
 | `PXE_FLEET_CACHE` | downloads, about 500 MB | `~/.cache/pxe-fleet` |
 
-It needs `curl`, `tar`, and `dpkg-deb` or `ar`. Serve the folder as it is at
+It needs `curl`, `tar`, and `dpkg-deb`, or `ar` and `xz`. Serve the folder as it is at
 `http://<server>:8480/`:
 
 | Path | What it is |
@@ -130,12 +131,15 @@ refresh the pins, render again and approve the new digest.
 `http://<server>:8480/boot.ipxe` to iPXE, or make a stick with
 `./usb-stick.sh /Volumes/PXE <server IPv4>:8480`. Then:
 
-1. The screen says `Press I to erase this disk and install a CI machine`. A lowercase
-   `i` installs. Any other key, or 60 seconds of nothing, erases nothing and boots the
-   next device.
+1. The screen says `Press I to ERASE /dev/nvme0n1 in this machine and install a CI
+   machine`. A lowercase `i` installs. Any other key, or 60 seconds of nothing, erases
+   nothing and boots the next device. Leave exactly one fixed disk in the machine: with
+   more, or with none of that name, the install stops before it erases anything and the
+   screen says so. A USB stick does not count; a USB hard disk or SSD does.
 2. After the install the box reboots and shows its code on the main console:
    `Code: ABCD-EFGH-IJKL`, the start of the SHA-256 of its ssh host key in base32.
-   Type it on the CI machines page.
+   Type it on the CI machines page. If no code shows, the last install step failed:
+   install it again.
 3. Every 15 seconds it POSTs a signed announcement to `http://<server>:8480/announce`
    until `/etc/ctk-fleet/enrolled` exists, then clears the message and disables itself.
    The answer is only a status code.
@@ -164,6 +168,8 @@ sudo, and only the agents' key. Password and root logins are off.
   does not check what it got: `boot_sha256` tells the server what it serves, not the box
   what it received. Install only on a network where nobody can answer as the server.
   Debian's packages are still checked by apt.
+- On a fleet box `ci` is in the `docker` group, which is as good as root there: a CI job
+  that breaks out of its container owns the box, its ssh host key included.
 
 ## Layout
 
