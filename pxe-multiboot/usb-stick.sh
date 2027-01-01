@@ -28,5 +28,5 @@ if [ -n "$want" ] && [ "$got" != "$(printf '%s' "$want" | tr 'A-F' 'a-f')" ]; th
 fi
 mv "$part" "$dir/EFI/BOOT/BOOTX64.EFI"
 printf '#!ipxe\ndhcp\nchain http://%s/boot.ipxe\n' "$server" > "$dir/autoexec.ipxe"
-echo "ipxe.efi sha256 $got (compare: sha256sum /srv/tftp/ipxe.efi on the PXE VM)"
+echo "ipxe.efi sha256 $got (compare: sha256sum /srv/tftp/ipxe.efi on the PXE VM, or the ipxe.efi line a fleet render printed)"
 echo "stick ready: $dir (EFI/BOOT/BOOTX64.EFI + autoexec.ipxe). Eject it, boot the target from USB with Secure Boot off."

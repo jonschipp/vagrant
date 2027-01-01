@@ -1,0 +1,8 @@
+# What the fleet set is built from, pinned: a "current" URL changes under you, and
+# the set is approved by one SHA-256 over all its files.
+# <sha256> <name> <url> <fallback url, or ->
+# The netboot kernel only matches the mirror's udebs until the next point release
+# moves the kernel ABI: then refresh these lines (new set, new approval).
+d458e18257374a123a507c20b64d1f4706cd2a4495401a140b9c4407925c7796 netboot.tar.gz https://deb.debian.org/debian/dists/trixie/main/installer-amd64/20250803+deb13u8/images/netboot/netboot.tar.gz https://snapshot.debian.org/archive/debian/20261201T000000Z/dists/trixie/main/installer-amd64/20250803+deb13u8/images/netboot/netboot.tar.gz
+9d35de5c5602855cd4586334242832e43af853138c46fd1b2ac980e36d156027 firmware.cpio.gz https://cdimage.debian.org/cdimage/firmware/trixie/20261121/firmware.cpio.gz -
+eeaca79dbde0fb86c102bf1d362c6f6a67ed0ddab38b3dd12e1b332339f5dd99 ipxe.deb https://deb.debian.org/debian/pool/main/i/ipxe/ipxe_1.21.1+git20250501.dad20602+dfsg-1_all.deb https://snapshot.debian.org/archive/debian/20261201T000000Z/pool/main/i/ipxe/ipxe_1.21.1%2Bgit20250501.dad20602%2Bdfsg-1_all.deb

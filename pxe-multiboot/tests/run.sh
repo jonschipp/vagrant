@@ -3,9 +3,13 @@
 # a Debian 13 container (no network services started). Needs Docker.
 #   tests/run.sh            all tests
 #   tests/run.sh validate   only the secret check (no Docker)
+#   tests/run.sh fleet      only the fleet mode (tests/fleet.sh)
 set -uo pipefail
 unset CDPATH
 cd "$(dirname "$0")/.." || exit 1
+# The fleet mode's static boot set, first boot and accounts, in their own container.
+fleet() { docker run --rm -e IN_FLEET_TEST=1 -v "$PWD:/src:ro" debian:trixie bash /src/tests/fleet.sh; }
+[ "${1:-}" = fleet ] && { fleet; exit; }
 fails=0
 ok()   { echo "ok   $*"; }
 bad()  { echo "FAIL $*"; fails=$((fails + 1)); }
@@ -107,6 +111,9 @@ for envs in "PXE_HOSTS=58:47:ca:00:00:03=ci3;rm" "PXE_HOSTS=58:47:ca:00:00:03=ci
       apt-get update -qq >/dev/null && apt-get install -qy iproute2 >/dev/null 2>&1; bash /src/provision.sh' >/dev/null 2>&1 \
     && bad "refuses ${envs%%=*}=${envs#*=}" || ok "refuses ${envs%%=*}"
 done
+
+# --- fleet mode (PXE_FLEET=1) ---
+fleet || fails=$((fails + 1))
 
 [ $fails = 0 ] && echo PASS || echo "$fails failed"
 exit $((fails > 0))
