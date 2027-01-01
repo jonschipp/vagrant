@@ -12,7 +12,7 @@ will provision two Ubuntu Trusty VM's for testing, playing, and developing with
  * BPF helper tools (bpf_asm, bpf_dbg, etc.) and Perf tools
  * Creates an nlmon interface so one can sniff netlink messages
 
-One VM is for sending data, the other for recieving it. (e.g. for testing trafgen)
+One VM is for sending data, the other for receiving it. (e.g. for testing trafgen)
 
 If you don't want to download and install the latest Linux
 kernel set script args to 0 by editing the Vagrantfile and then up'ing:
