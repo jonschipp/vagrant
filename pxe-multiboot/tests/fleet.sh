@@ -109,20 +109,23 @@ same "the disk layout is the normal one" "$(partman "$P")" \
 same "one disk check, and it is the fleet's" "$(grep -c '^d-i partman/early_command ' "$P")" 1
 sed -n '/^d-i partman\/early_command string/,/debconf-set/p' "$P" \
   | sed -e '1s/^d-i partman\/early_command string *//' -e ':a' -e '/\\$/{N;s/\\\n//;ta' -e '}' \
-  | sed -e 's|/sys/block|/t/block|g' -e 's|/dev/tty1|/t/tty1|g' -e 's|"/dev/nvme0n1" \]|"/t/nvme0n1" ]|' > early.sh
+  | sed -e 's|/sys/block|/t/block|g' -e 's|/usr/share/debconf/confmodule|/t/confmodule|g' -e 's|/tmp/one-disk|/t/one-disk|g' -e 's|"/dev/nvme0n1" \]|"/t/nvme0n1" ]|' > early.sh
 printf '#!/bin/sh\necho "$*" > /t/chosen\n' > stubs/debconf-set
-chmod +x stubs/debconf-set
+printf '#!/bin/sh\ncp "$2" /t/loaded\n' > stubs/debconf-loadtemplate
+printf 'db_fset() { :; }\ndb_input() { echo "$*" >> /t/shown; }\ndb_go() { :; }\n' > confmodule
+chmod +x stubs/debconf-set stubs/debconf-loadtemplate
 mknod /t/nvme0n1 b 7 0 2>/dev/null || cp -a /dev/loop0 /t/nvme0n1
 disk() {  # name removable size [hidden]
   mkdir -p "block/$1/device"; echo "$2" > "block/$1/removable"; echo "$3" > "block/$1/size"; [ -z "${4:-}" ] || echo "$4" > "block/$1/hidden"
 }
-chosen() { rm -f chosen tty1; PATH=/t/stubs:$PATH timeout 2 sh early.sh; test -e chosen; }
+chosen() { rm -f chosen shown loaded; PATH=/t/stubs:$PATH timeout 2 sh early.sh; test -e chosen; }
 rm -rf block; disk nvme0n1 0 2000000; disk sda 1 60000; disk nvme0c0n1 0 2000000 1; disk sdb 0 0; mkdir -p block/loop0
 check "one disk beside a stick, an empty reader and a second path: it is used" chosen
 same "by name" "$(cat chosen)" "partman-auto/disk /dev/nvme0n1"
 disk nvme1n1 0 4000000
 deny "with two disks nothing is chosen" chosen
-check "and the screen says so" grep -q 'NOTHING WAS ERASED.*one fixed disk, /dev/nvme0n1' tty1
+check "and a message says so" sh -c "grep -qx 'critical ctk/one-disk' shown && grep -qx 'Description: Nothing was erased' loaded && grep -q 'exactly one fixed disk, .*nvme0n1. It has 2.' loaded"
+same "every line of the message is one debconf reads" "$(grep -vcE '^(Template|Type|Description): | ' loaded)" 0
 rm -rf block; disk sda 0 2000000; rm -f /t/nvme0n1
 deny "with one disk of another name nothing is chosen" chosen
 
